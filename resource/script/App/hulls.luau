@@ -389,11 +389,16 @@ return AppShell.Create(function(): Widget
       end
     end
     if built and as then
-      -- (and its engines burning)
+      -- (and its engines burning, as a ship's in space: a nozzle in each
+      -- opening and the fire out of it, its people's colour by its paint)
       local effects = Effects.New(system)
-      local color = vector.create(built.glow[1], built.glow[2], built.glow[3])
+      local color = Effects.FireOf(PAINTS[paint])
       for index, engine in built.engines do
-        Effects.Thrust(effects, index, engine.at * scale + shift, vector.create(0, 0, -1), engine.radius * scale, 0.75, color, 0)
+        local at = engine.at * scale + shift
+        local outline = engine.outline
+        Effects.Thrust(effects, index, at, vector.create(0, 0, -1), engine.radius * scale, 0.75, color, 0, nil,
+          if outline then { outline = outline, look = vector.create(0, 0, 1), up = vector.create(0, 1, 0), unit = scale,
+            eye = at + vector.create(0, 0.5, -1) * (engine.radius * scale * 20) } else nil)
       end
       Effects.Update(effects, 0, {})
       fx = effects
@@ -401,7 +406,7 @@ return AppShell.Create(function(): Widget
     if small then
       -- (a small craft's engines burning)
       local effects = Effects.New(system)
-      local color = vector.create(small.glow[1], small.glow[2], small.glow[3])
+      local color = Effects.FireOf(PAINTS[paint])
       for index, engine in small.engines do
         Effects.Thrust(effects, index, engine.at * scale + shift, vector.create(0, 0, -1), engine.radius * scale, 0.75, color, 0)
       end

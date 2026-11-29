@@ -521,9 +521,15 @@ return AppShell.Create(function(): Widget
     each(built.launchers)
     -- (and its engines burning, at most of what they have)
     local effects = Effects.New(system)
-    local color = vector.create(built.glow[1], built.glow[2], built.glow[3])
+    -- (as a ship's in space: a nozzle in each opening and the fire out of
+    -- it, its people's colour)
+    local color = Effects.FireOf(hull.lineage)
     for index, engine in built.engines do
-      Effects.Thrust(effects, index, engine.at * unit, vector.create(0, 0, -1), engine.radius * unit, 0.75, color, 0)
+      local mouthAt = engine.at * unit
+      local outline = engine.outline
+      Effects.Thrust(effects, index, mouthAt, vector.create(0, 0, -1), engine.radius * unit, 0.75, color, 0, nil,
+        if outline then { outline = outline, look = vector.create(0, 0, 1), up = vector.create(0, 1, 0), unit = unit,
+          eye = mouthAt + vector.create(0, 0.5, -1) * (engine.radius * unit * 20) } else nil)
     end
     Effects.Update(effects, 0, {})
     fx = effects

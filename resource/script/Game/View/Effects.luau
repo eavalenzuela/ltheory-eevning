@@ -21,6 +21,7 @@
 -- Every piece is a square of light on a scenery object, turned to face
 -- the eye by its vertex shader (fx_streak.jsl, fx_square.jsl).
 
+local Factions = require("@lt/Core/Data/Factions")
 local Plates = require("@lt/Game/View/Plates")
 
 local Effects = {}
@@ -758,6 +759,22 @@ end
 -- many seconds long: a thread from its mouth back through where the
 -- mouth has been, fading to nothing. (Places are the scene's: if the
 -- scene's origin moves, call Effects.Still, or every trail will leap.)
+-- The colour of a ship's engine fire, by its people's kind (the owner,
+-- 2026-11-28: "Different engine burn colors per *species* (so 1 for all
+-- 5 humans)"): every human people's alike, the pirates' too, and each
+-- alien people's its own. (The colours mine.) Game/View/Scene's ships,
+-- and the hull browsers' (App/hulls, App/viewer).
+Effects.FIRE = {
+  human = vector.create(1.0, 0.58, 0.22),
+  vail = vector.create(0.40, 0.80, 1.0),
+  nimia = vector.create(0.80, 0.42, 1.0),
+  drowned = vector.create(0.42, 1.0, 0.62),
+} :: { [string]: vector }
+function Effects.FireOf(people: string): vector
+  local faction = Factions.byId[people]
+  return Effects.FIRE[if faction and faction.kind == "alien" then faction.id else "human"] or Effects.FIRE.human
+end
+
 -- An engine's opening (Game/View/Hull's Exhaust 'outline'): the edge of
 -- its lit face, as the hull has it, about the engine's place; the ship's
 -- way ahead and up, how many metres a unit of its model is, and where
