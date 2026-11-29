@@ -441,6 +441,18 @@ local function destination(state: State.State, station: number, system: number, 
   return nil, 0
 end
 
+-- Each of a station's agents has a line of work of their own, their
+-- division (the owner, 2026-11-29: the jobs page is to say who gives a
+-- job and what kind of agent they are, and "Fixed specialty"): the
+-- first is Security (bounties; and the war's strikes and runs, and work
+-- from what is going on near), the second Distribution (courier runs),
+-- the third Commerce (supplies); then the four whose work has levels:
+-- Assault, Mining, Freight (courier contracts) and Defence.
+Missions.DIVISIONS = { "Security", "Distribution", "Commerce", "Assault", "Mining", "Freight", "Defence" }
+function Missions.Division(slot: number): string
+  return Missions.DIVISIONS[slot] or ""
+end
+
 -- Who at a station gives its nth job of the day: the same person every
 -- day, for as long as the galaxy lasts.
 function Missions.Agent(state: State.State, station: number, slot: number): string
@@ -598,7 +610,10 @@ function Missions.Offers(state: State.State, station: number): { State.Mission }
         agent = Missions.Agent(state, station, slot), loyalty = 0, slot = slot,
         level = 0, waves = {}, wave = 0, site = 0, rooms = {}, ends = {}, aim = "", mark = 0,
       }
-      local roll = Rng.Int(rng, 3)
+      -- (each agent's own line of work, Missions.DIVISIONS; the dice still
+      -- drawn for it, so that every draw after it falls as it did)
+      local _ = Rng.Int(rng, 3)
+      local roll = if slot == 1 then 0 elseif slot == 2 then 1 else 2
       -- (a neighbour's station, for a courier run that is a jump: along the busiest lane, where trade goes)
       local next = node.neighbors[Rng.Int(rng, #node.neighbors) + 1]
       local lane = Commerce.Lane(state.commerce, node.neighbors, Rng.Next(Rng.For(state.historySeed, station, day, slot, 2501)))
@@ -606,9 +621,14 @@ function Missions.Offers(state: State.State, station: number): { State.Mission }
         next = lane
       end
       local here, there = stations(state, system), if next then stations(state, next) else {}
-      if slot == 1 and eventful(state, mission, system, bonus, Rng.For(state.historySeed, station, day, slot, rerolled, 2503)) then
+      local made = slot == 1 and eventful(state, mission, system, bonus, Rng.For(state.historySeed, station, day, slot, rerolled, 2503))
+      if not made and roll == 1 and #here < 2 and #there == 0 then
+        -- (Distribution with nowhere to carry to: a supply run instead)
+        roll = 2
+      end
+      if made then
         -- (work from something going on near: eventful has made it)
-      elseif roll == 0 or (roll == 1 and #here < 2 and #there == 0) then
+      elseif roll == 0 then
         -- Where order is thinner next door, the bounty may be for there.
         local wilder = next ~= nil and Galaxy.Order(state.galaxy.systems[next]) < Galaxy.Order(node) and Rng.Chance(rng, 0.5)
         mission.system = if wilder then next else system

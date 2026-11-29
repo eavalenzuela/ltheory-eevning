@@ -6,6 +6,12 @@ release" and the ones under it as "Before that": write a release's
 section before publishing it. A section is a line beginning `## ` and
 the lines beginning `- ` under it.
 
+## Who gives a job
+
+- The jobs page says who gives each job and what kind of agent they are, and each job in hand says who it is from.
+- Each of a station's agents now has a line of work of their own: Security (bounties, and war and event work), Distribution (courier runs), Commerce (supply orders), and the Assault, Mining, Freight and Defence agents as before.
+- Haulers no longer come in or go out by a gate closed for repairs; one already on its way to it turns to another gate, or waits.
+
 ## Antennas put right
 
 - On eleven ships (among them the Excalibur, the Guthook, the Losiano and the Ende), antennas that dipped into the hull as they folded, or stood half off the edge of a plate, have been moved to clear places close by.

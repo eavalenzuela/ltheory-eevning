@@ -2,8 +2,10 @@
 #
 #   bin/launch game --no-present --fixed-step 60 --script test/scenario/missions.txt
 #
-# The station a pilot starts at offers three jobs today, one of each
-# kind in this game: a bounty, a supply order and a courier run. (Its
+# The station a pilot starts at offers three jobs today, one from each
+# of its three agents of the day, each of their own kind (Missions.
+# DIVISIONS): a bounty (Security), a courier run (Distribution) and a
+# supply order (Commerce). (Its
 # fourth agent's assault is under them: test/scenario/assault.txt.) Take
 # all three. Fill the supply order from the market and be paid for it,
 # which raises the pilot's standing. Give the courier run up, which
@@ -28,30 +30,30 @@ until GameDebug.Press('Accept:1')
 until select(2, GameDebug.Missions()) == 3
 lua assert(GameDebug.Missions() == 4, 'a job taken should no longer be offered')
 lua assert(GameDebug.Offer('assault') == 1 and GameDebug.Offer('mining') == 2, 'the assault and the mining contract should be what is left')
-lua assert(GameDebug.Hangar('cargo.sealed') == 90, 'the courier\'s cargo should be in the hangar')
+lua assert(GameDebug.Hangar('cargo.sealed') == 70, 'the courier\'s cargo should be in the hangar')
 frames 3
-lua assert(not GameDebug.CanPress('Complete:2'), 'a supply order is not filled by nothing')
+lua assert(not GameDebug.CanPress('Complete:3'), 'a supply order is not filled by nothing')
 
-# The supply order (the second taken) wants 500 Cuprite: the market has it.
-lua GameDebug.Grant(10000)
+# The supply order (the third taken) wants 1000 Cuprite: the market has it.
+lua GameDebug.Grant(100000)
 wait 1.5
 lua assert(GameDebug.Market('ore.cuprite'))
 frames 3
-lua GameDebug.Enter('Quantity', 500)
+lua GameDebug.Enter('Quantity', 1000)
 frames 2
 until GameDebug.Press('BuyNow')
-until GameDebug.Hangar('ore.cuprite') == 500
+until GameDebug.Hangar('ore.cuprite') == 1000
 until GameDebug.Press('Missions')
 frames 3
-# (what it pays: half again what its ore is worth, five times over. In
+# (what it pays: half again what its ore is worth, ten times over. In
 # credits, or now and then in a module of the people's own make, which
 # goes to the hangar: whichever this order's is)
 lua _G.before = GameDebug.Wallet()
-lua _G.credits, _G.prize, _G.points = GameDebug.Pays(2)
+lua _G.credits, _G.prize, _G.points = GameDebug.Pays(3)
 lua _G.had = if _G.prize == '' then 0 else GameDebug.Hangar(_G.prize)
-until GameDebug.Press('Complete:2')
+until GameDebug.Press('Complete:3')
 until select(3, GameDebug.Missions()) == 1
-lua assert(_G.credits == 5 * 11250 or _G.prize ~= '', 'the supply order should offer five times 11250')
+lua assert(_G.credits == 10 * 11250 or _G.prize ~= '', 'the supply order should offer ten times 11250')
 lua assert(GameDebug.Wallet() == _G.before + _G.credits, 'the supply order did not pay what it offered')
 lua assert(_G.prize == '' or GameDebug.Hangar(_G.prize) == _G.had + 1, 'what the supply order pays with is not in the hangar')
 lua assert(GameDebug.Hangar('ore.cuprite') == 0, 'the ore was not taken')
@@ -60,9 +62,11 @@ lua _G.standing = select(4, GameDebug.Missions())
 
 # The supply order earned loyalty points with the station's faction: a
 # point for every two thousand credits. Its store sells for them.
-lua assert(_G.points == 11250 // 400, 'paying five times as much should not have made points cheaper')
+lua assert(_G.points == 112500 // 2000, 'a point for every two thousand credits it paid')
 lua assert(GameDebug.Loyalty() == _G.points, 'the job done should have earned its loyalty points')
 until GameDebug.Press('LoyaltyStore')
+# (less than a datacore's fifty, whatever the job earned)
+lua GameDebug.Loyalty(40)
 frames 3
 lua assert(not GameDebug.CanPress('Redeem:datacore'), 'a datacore is fifty points')
 lua GameDebug.Loyalty(60)

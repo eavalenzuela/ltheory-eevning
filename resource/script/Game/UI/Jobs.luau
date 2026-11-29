@@ -25,6 +25,7 @@ local Format = require("@lt/Game/Format")
 local Im = require("@lt/Game/UI/Im")
 local Info = require("@lt/Game/UI/Info")
 local List = require("@lt/Game/UI/List")
+local Missions = require("@lt/Core/Assets/Missions")
 local Portrait = require("@lt/Game/UI/Portrait")
 local Session = require("@lt/Game/Session")
 local State = require("@lt/Core/Kernel/State")
@@ -165,7 +166,7 @@ local function heading(s: string, x: number, y: number, w: number, note: string?
 end
 
 local LEFT_W = 480
-local OFFER_H, HELD_H = 52, 88
+local OFFER_H, HELD_H = 62, 100
 -- (and the faces of who gives them, beside them)
 local FACE, HELD_FACE = 44, 70
 
@@ -262,13 +263,17 @@ Windows.Kind(Jobs.ID, function(_: Windows.Window, x: number, y: number, w: numbe
         left + inset, line, 14, Theme.TEXT)
       local accept: State.Command = { kind = "AcceptMission", actor = 0, what = offer.mission.key }
       local can, whyNot = Session.CanDo(session, accept)
-      -- (who gives it, what they think of the pilot once they think anything, and the points it is worth)
-      local thinks = if offer.regard ~= 0 then string.format(" (%.1f)", offer.regard) else ""
-      local giver = `{shorten(offer.mission.agent, 16)}{thinks}  +{offer.mission.loyalty} LP`
-      Im.Text(giver, left + lw - 78 - Im.TextWidth(giver, 12), line + 22, 12,
-        if offer.regard > 0 then Theme.GOOD elseif offer.regard < 0 then Theme.CAUTION else Theme.DIM)
+      -- (who gives it and what kind of agent they are, Missions.DIVISIONS, and what they think of the pilot once they
+      -- think anything: the owner, 2026-11-29, of a page that did not say who gave a job)
+      local thinks = if offer.regard ~= 0 then string.format(" (thinks %.1f of you)", offer.regard) else ""
+      local division = Missions.Division(offer.mission.slot)
+      local giver = `{offer.mission.agent}{if division ~= "" then ` · {division} agent` else ""}{thinks}`
+      Im.Text(List.Cut(giver, lw - 90 - inset, 12, false), left + inset, line + 38, 12,
+        if offer.regard > 0 then Theme.GOOD elseif offer.regard < 0 then Theme.CAUTION else Theme.TEXT)
+      local lp = `+{offer.mission.loyalty} LP`
+      Im.Text(lp, left + lw - 78 - Im.TextWidth(lp, 12), line + 22, 12, Theme.DIM)
       Im.Text(List.Cut(if can then about(game, offer.mission, offer.jumps, offer.ward) else tostring(whyNot),
-        lw - 90 - inset - Im.TextWidth(giver, 12), 12, false), left + inset, line + 22, 12, if can then Theme.DIM else Theme.CAUTION)
+        lw - 90 - inset - Im.TextWidth(lp, 12), 12, false), left + inset, line + 22, 12, if can then Theme.DIM else Theme.CAUTION)
       if kind and levels > 1 then
         local sx = left + lw - 78 - Im.StrongWidth(reward, 13) - 54
         if Im.Button("<", sx, line - 2, 22, 20, level > 1, `Level:{kind}:down`) then
@@ -364,6 +369,11 @@ Windows.Kind(Jobs.ID, function(_: Windows.Window, x: number, y: number, w: numbe
     end
     if not held.ready then
       Im.Text(List.Cut(held.why, cw - 96 - 100 - 20, 12, false), cx + 106, line + 50, 12, Theme.DIM)
+    end
+    -- (who gave it, and what kind of agent they are)
+    local division = Missions.Division(held.mission.slot)
+    if held.mission.agent ~= "" then
+      Im.Text(`from {held.mission.agent}{if division ~= "" then `, {division} agent` else ""}`, cx, line + 76, 12, Theme.DIM)
     end
     -- (asked twice: the owner, 2026-11-22)
     local abandonKey = `Abandon:{held.mission.id}`
