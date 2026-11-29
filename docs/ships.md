@@ -203,5 +203,5 @@ the page is made again.
 
 | Image | Name | Type | Role | Bonuses | Faction | Final asset |
 |---|---|---|---|---|---|---|
-| ![Capsule](ships/capsule.jpg) | **Capsule** | Capsule | The pod a pilot lives in: a ball three metres across with antennas all round it. It carries nothing and fights nothing, and is what is left when a ship is lost. | — | — |  |
+| ![Capsule](ships/capsule.jpg) | **Capsule** | Capsule | The pod a pilot lives in: a ball three metres across with antennas all round it. It carries nothing and fights nothing, and is what is left when a ship is lost. | — | — | Yes (2026-11-28) |
 | ![Courier](ships/frigate.courier.jpg) | **Courier** | Frigate | A plain little frigate from no yard in particular, handed to new pilots: two small guns, a small hold, and nothing it is especially good at. | — | — |  |
