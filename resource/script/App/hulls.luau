@@ -51,7 +51,8 @@
 --   the search box (top right; click it, type, Return): a seed, to go
 --                  to it; or a hull's name, or part of one (owari,
 --                  cruiser.ouyou), to build it again as
---                  resource/hull/seeds.txt has it: its seed, size,
+--                  resource/hull/seeds.txt has it (or, a hull that is
+--                  no line of it, a navy hull, as the game builds it): its seed, size,
 --                  style and detail, as a ship of its class, painted if
 --                  its line says so. Return again goes to the next hull
 --                  the words fit.
@@ -235,6 +236,10 @@ return AppShell.Create(function(): Widget
     -- (its faces, for the flat an engine is put on)
     surface: Clearance.Surface }
   local edit: Edit? = nil
+  -- (the hull found by name shown as the game builds it, whatever it is: Hulls.Game)
+  local gameView = false
+  -- (and in its own look, its navy's livery or its people's, until a paint is picked with P)
+  local ownLook = false
   local startEditing: (name: string) -> ()
   -- Which kinds of surface detail are on (Hull.DETAILS), and as words.
   local detail: { [string]: boolean } = {}
@@ -361,13 +366,13 @@ return AppShell.Create(function(): Widget
     end
     -- (a hull found by name that is drawn from a file is shown as the game draws it)
     local was = listed
-    -- (or placed parts of its own: the game draws it with those)
+    -- (or placed parts of its own: the game draws it with those; or asked to be shown as the game builds it: Hulls.Game)
     local remodel = if was and role == nil then Hull.Remodelled(was.name)
-      or (if Hull.PartsOf(was.name) then `{Hull.PARTS}{was.name}.json` else nil) else nil
+      or (if Hull.PartsOf(was.name) then `{Hull.PARTS}{was.name}.json` else nil) or (if gameView then "the game's build" else nil) else nil
     if was and remodel then
       -- (in the paint the browser is showing, and a pirate's copy in theirs)
-      Hull.lookAs = PAINTS[paint]
-      built = Hull.Build(was.name, PAINTS[paint] == "unbound")
+      Hull.lookAs = if ownLook then nil else PAINTS[paint]
+      built = Hull.Build(was.name, not ownLook and PAINTS[paint] == "unbound")
       Hull.lookAs = nil
       fitted = if built then `from {remodel}: {#built.turrets} turrets, {#built.launchers} launchers, {#built.engines} engines`
         else `{remodel} could not be built`
@@ -613,6 +618,7 @@ return AppShell.Create(function(): Widget
   -- Go to what the search box says: a seed, or the next hull of the
   -- list whose name the words are part of, built as its line has it.
   local function search(words: string)
+    gameView, ownLook = false, false
     local text = string.lower(string.match(words, "^%s*(.-)%s*$") or "")
     if text == "" then
       return
@@ -630,6 +636,20 @@ return AppShell.Create(function(): Widget
         table.insert(fits, line)
       end
     end
+    -- (and every other hull of the game with a design, that is no line of
+    -- the list: a navy hull, a designed one; shown as the game builds it)
+    local gameOnly: { [Hull.SeedLine]: boolean } = {}
+    local seeded: { [string]: boolean } = {}
+    for _, line in Hull.SEEDED do
+      seeded[line.name] = true
+    end
+    for _, ship in Ships.list do
+      if not seeded[ship.id] and string.find(string.lower(ship.id), text, 1, true) and Hull.Has(ship.id) then
+        local line: Hull.SeedLine = { name = ship.id, seed = seed, size = size, style = nil, painted = false, coat = nil, detail = {} }
+        gameOnly[line] = true
+        table.insert(fits, line)
+      end
+    end
     -- (a whole name is that hull alone)
     for _, line in fits do
       if string.lower(line.name) == text then
@@ -638,7 +658,7 @@ return AppShell.Create(function(): Widget
       end
     end
     if #fits == 0 then
-      note = `no hull of {Hull.SEEDS} is called anything like '{text}'`
+      note = `no hull of the game is called anything like '{text}'`
       return
     end
     if text ~= lastSearch then
@@ -646,6 +666,20 @@ return AppShell.Create(function(): Widget
     end
     found = found % #fits + 1
     local line = fits[found]
+    if gameOnly[line] then
+      local hull = Ships.byId[line.name]
+      listed = line
+      gameView, ownLook = true, true
+      class = 0
+      for index, known in CLASSES do
+        if hull and known.name == hull.class then
+          class = index
+        end
+      end
+      key = ""
+      note = `{line.name} ({found} of {#fits} that fit '{text}'): as the game builds it (no line of {Hull.SEEDS})`
+      return
+    end
     seed, size = line.seed, math.clamp(line.size, 1, #SIZES)
     -- (its style, and whether its sides are unalike)
     local wanted = line.style or STYLES[1].name
@@ -732,6 +766,26 @@ return AppShell.Create(function(): Widget
       return string.format("from (%.1f %.1f %.1f) way (%.2f %.2f %.2f) placed (%.1f %.1f %.1f) unit %.2f: %s", from.x, from.y, from.z,
         way.x, way.y, way.z, placed.at.x, placed.at.y, placed.at.z, placed.unit,
         if t then string.format("hit (%.3f %.3f %.3f) looking (%.2f %.2f %.2f)", p.x, p.y, p.z, n.x, n.y, n.z) else "missed")
+    end,
+    -- Show any hull of the game as the game builds it (a navy hull too,
+    -- which is no line of the seeds), as a ship of its class. False if it
+    -- has no design. (For pictures of the game's own hulls.)
+    Game = function(name: string): boolean
+      if not Hull.Has(name) then
+        return false
+      end
+      local hull = Ships.byId[name]
+      listed = { name = name, seed = seed, size = size, style = nil, painted = false, coat = nil, detail = {} }
+      gameView, ownLook = true, true
+      class = 0
+      for index, known in CLASSES do
+        if hull and known.name == hull.class then
+          class = index
+        end
+      end
+      key = ""
+      show()
+      return true
     end,
     Placing = function(): string
       local e = edit
@@ -974,7 +1028,7 @@ return AppShell.Create(function(): Widget
   startEditing = function(name: string)
     Hull.Forget(name)
     Hull.editing = true
-    Hull.lookAs = PAINTS[paint]
+    Hull.lookAs = if ownLook then nil else PAINTS[paint]
     local base = Hull.Build(name)
     Hull.editing, Hull.lookAs = false, nil
     if base == nil then
@@ -1447,7 +1501,10 @@ return AppShell.Create(function(): Widget
         end
         if Key_Pressed(Key_RBracket()) then size = math.min(#SIZES, size + 1) end
         if Key_Pressed(Key_LBracket()) then size = math.max(1, size - 1) end
-        if Key_Pressed(Key_P()) then paint = paint % #PAINTS + 1 end
+        if Key_Pressed(Key_P()) then
+        paint = paint % #PAINTS + 1
+        ownLook = false
+      end
         if Key_Pressed(Key_S()) then
           style = style % #STYLES + 1
           step(0)

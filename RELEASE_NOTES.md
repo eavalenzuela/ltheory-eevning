@@ -6,6 +6,10 @@ release" and the ones under it as "Before that": write a release's
 section before publishing it. A section is a line beginning `## ` and
 the lines beginning `- ` under it.
 
+## Antennas put right
+
+- On eleven ships (among them the Excalibur, the Guthook, the Losiano and the Ende), antennas that dipped into the hull as they folded, or stood half off the edge of a plate, have been moved to clear places close by.
+
 ## Engines where the hull is
 
 - Ships whose two sides are unalike no longer have an engine floating in space beside them, the twin of one on the other side where that side has no hull; and their pods and booms on either side now have engines of their own.

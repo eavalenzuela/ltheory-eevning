@@ -105,4 +105,134 @@ function Audit.Run(path: string?): (string, number)
   return where, #found
 end
 
+-- A hull's antennas put right (the owner, 2026-11-29: "try the antenna
+-- fixes yourself"): its generator's moving parts baked into a parts file
+-- (Hull.BakeParts; its engines left to the generator), and each antenna
+-- that goes into the hull, hangs off it or meets another part moved to
+-- the nearest place about it on the hull that is clear, standing square
+-- to the face there; failing that, made smaller there; failing that,
+-- taken off. Saved (Hull.SaveParts) unless 'dry'. Returns what was done,
+-- in words.
+function Audit.FixAntennas(type: string, dry: boolean?): string
+  Hull.Forget(type)
+  Hull.editing = true
+  local base = Hull.Build(type)
+  Hull.editing = false
+  if base == nil then
+    return `{type}: no design`
+  end
+  local r = base.radius
+  local ship = Ships.byId[type]
+  local mode = if ship then Hull.MODES[ship.class] else nil
+  local solid = Clearance.Hull(base.meshes)
+  local surface = Clearance.SurfaceOf(base.meshes)
+  local pick = Clearance.Picker({}, surface.corners)
+  local parts: { Hull.Placed } = {}
+  for _, part in Hull.BakeParts(type) do
+    if part.kind ~= "engine" then
+      table.insert(parts, part)
+    end
+  end
+  -- (the hull's other moving parts, but fins: they fold onto everything in warp, as they are meant to)
+  local others: { Hull.Mover } = {}
+  local generated: { Hull.Mover } = base.movers or {}
+  for _, m in generated do
+    if m.kind ~= "fin" then
+      table.insert(others, m)
+    end
+  end
+  local gap = solid.size * 0.004
+  -- Whether a part (and its twin) is clear: of the hull, and of every other part.
+  local function clear(index: number): boolean
+    local made = Hull.PlacedMovers(base, parts, mode)
+    local all: { Hull.Mover } = table.clone(others)
+    local mine: { [number]: boolean } = {}
+    for _, m in made do
+      table.insert(all, m)
+      if m.owner == index then
+        mine[#all] = true
+        if not Clearance.Clear(Clearance.Part(solid, m)) then
+          return false
+        end
+      end
+    end
+    for _, pair in Clearance.Clashes(all, gap) do
+      if mine[pair[1]] or mine[pair[2]] then
+        return false
+      end
+    end
+    return true
+  end
+  local function vec(t: { number }): vector
+    return vector.create(t[1], t[2], t[3])
+  end
+  local function arr(p: vector): { number }
+    return { p.x, p.y, p.z }
+  end
+  local function along(n: vector, was: vector): vector
+    local level = was - n * vector.dot(was, n)
+    if vector.magnitude(level) < 1e-4 then
+      level = vector.create(0, 0, -1) - n * -n.z
+    end
+    return vector.normalize(level)
+  end
+  local words: { string } = {}
+  local moved, smaller, dropped = 0, 0, 0
+  local index = 1
+  while index <= #parts do
+    local part = parts[index]
+    if part.kind == "antenna" and not clear(index) then
+      local home, up, fore = vec(part.at) * r, vec(part.up), vec(part.fore)
+      local a = vector.normalize(along(up, vector.create(1, 0, 0)))
+      local b = vector.cross(up, a)
+      local was = table.clone(part)
+      local fixed = false
+      for _, shrink in { 1, 0.75, 0.55 } do
+        part.size, part.height = was.size * shrink, was.height * shrink
+        -- (nearest first: rings round where it stood, wider and wider)
+        for _, d in { 0, 0.015, 0.03, 0.05, 0.075, 0.1, 0.14 } do
+          for k = 0, (if d == 0 then 0 else 11) do
+            local t = k / 12 * 2 * math.pi
+            local spot = home + (a * math.cos(t) + b * math.sin(t)) * (d * r)
+            -- (onto the hull there, from above its face)
+            local hit, p, n = pick(spot + up * (0.25 * r), -up)
+            if hit and vector.dot(n, up) > 0.8 then
+              -- (a twin stays a twin only clear of the centre line; one on it has none)
+              part.at, part.up, part.fore = arr(p / r), arr(n), arr(along(n, fore))
+              part.mirror = was.mirror and math.abs(p.x) > 0.02 * r
+              if clear(index) then
+                fixed = true
+                break
+              end
+            end
+          end
+          if fixed then
+            break
+          end
+        end
+        if fixed then
+          if shrink < 1 then
+            smaller += 1
+          else
+            moved += 1
+          end
+          break
+        end
+      end
+      if not fixed then
+        table.remove(parts, index)
+        dropped += 1
+        continue
+      end
+    end
+    index += 1
+  end
+  table.insert(words, `{type}: {moved} moved, {smaller} moved and made smaller, {dropped} taken off`)
+  if not dry then
+    local path, why = Hull.SaveParts(type, parts)
+    table.insert(words, if path then `saved {path}` else `not saved: {tostring(why)}`)
+  end
+  return table.concat(words, "; ")
+end
+
 return Audit
