@@ -81,6 +81,7 @@ local Galaxy = require("@lt/Core/Describe/Galaxy")
 local Items = require("@lt/Core/Assets/Items")
 local Jumping = require("@lt/Core/Tactical/Jumping")
 local Mining = require("@lt/Core/Tactical/Mining")
+local Mishaps = require("@lt/Core/Tactical/Mishaps")
 local Nomads = require("@lt/Core/Tactical/Nomads")
 local Modules = require("@lt/Core/Data/Modules")
 local Pirates = require("@lt/Core/Tactical/Pirates")
@@ -313,9 +314,13 @@ local function hauler(state: State.State, system: number, rng: Rng.Rng, events: 
   local gates: { System.Object } = {}
   local stations: { System.Object } = {}
   for _, object in Space.Describe(state, system).objects do
-    -- (a stargate: not the gate of a pirate camp, which leads to a place)
+    -- (a stargate: not the gate of a pirate camp, which leads to a place;
+    -- and not one closed for repairs, Tactical/Mishaps: nothing comes in
+    -- by it or goes out by it while it is)
     if object.kind == "gate" and object.variety ~= "passage" then
-      table.insert(gates, object)
+      if not Mishaps.Shut(state, system, object.to) then
+        table.insert(gates, object)
+      end
     elseif object.kind == "station" and state.starbases[object.id] == nil then
       table.insert(stations, object)
     end
@@ -1129,7 +1134,21 @@ function Traffic.Step(state: State.State, events: { Event })
         elseif ball.grid == record.goal and record.kind == "out" then
           -- At its gate: in close, and through.
           local gate = Space.Object(state, record.goal)
-          if gate and gate.kind == "gate" and gate.variety ~= "passage" then
+          if gate and gate.kind == "gate" and gate.variety ~= "passage" and Mishaps.Shut(state, ball.system, gate.to) then
+            -- (closed for repairs since it set out, Tactical/Mishaps: out by
+            -- another gate that is open, or wait here till this one opens)
+            local other: System.Object? = nil
+            for _, object in Space.Describe(state, ball.system).objects do
+              if other == nil and object.kind == "gate" and object.variety ~= "passage" and object.id ~= gate.id
+                and not Mishaps.Shut(state, ball.system, object.to) then
+                other = object
+              end
+            end
+            if other then
+              record.goal = other.id
+              order(state, { kind = "WarpTo", actor = id, target = other.id }, events)
+            end
+          elseif gate and gate.kind == "gate" and gate.variety ~= "passage" then
             if Space.Gap(ball :: any, gate :: any) <= Constants.JUMP_RANGE then
               Space.EnterGate(state, ball, gate, events)
             elseif ball.mode ~= "approach" then

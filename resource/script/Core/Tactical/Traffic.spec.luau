@@ -4,6 +4,7 @@
 local Codec = require("@lt/Core/Persist/Codec")
 local Core = require("@lt/Core/Api")
 local Galaxy = require("@lt/Core/Describe/Galaxy")
+local Happenings = require("@lt/Core/Strategic/Happenings")
 local Items = require("@lt/Core/Assets/Items")
 local Jumping = require("@lt/Core/Tactical/Jumping")
 local Modules = require("@lt/Core/Data/Modules")
@@ -147,6 +148,60 @@ suite:Case("haulers come in by a gate to dock, and go out from a station to a ga
   t.ok(jumped >= 3, `only {jumped} haulers left by a gate in fifty minutes`)
   -- (the pilot's own, and no more than the haulers, patrols and miners a secure system has)
   t.ok(shipsOf(state) <= 1 + Traffic.HAULERS.secure + Traffic.PATROLS.secure + Traffic.MINERS.secure)
+end)
+
+suite:Case("no hauler comes in or goes out by a gate closed for repairs", function(t)
+  local game = busy()
+  local state = game.state
+  -- (a system with a station and more than one gate, the pilot there: traffic is where the pilot is)
+  local system = 0
+  for index, node in state.galaxy.systems do
+    if system == 0 and not node.uncharted then
+      local gates, stations = 0, 0
+      for _, object in Space.Describe(state, index).objects do
+        gates += if object.kind == "gate" and object.variety ~= "passage" then 1 else 0
+        stations += if object.kind == "station" then 1 else 0
+      end
+      if gates >= 2 and stations >= 1 then
+        system = index
+      end
+    end
+  end
+  assert(system ~= 0, "the galaxy should have a system with two gates and a station")
+  move(game, system)
+  -- (the busiest gate there, closed for the whole of the run)
+  local shut: number? = nil
+  local to = 0
+  for _, object in Space.Describe(state, system).objects do
+    if shut == nil and object.kind == "gate" and object.variety ~= "passage" then
+      shut, to = object.id, object.to
+    end
+  end
+  assert(shut, "the pilot's system should have a gate")
+  local one = Happenings.Begin(state, Happenings.DISASTER, "gate", system, 0, 5 * 3600, 1, state.galaxy.systems[to].name, game.events)
+  one.ref = to
+  local came, went, other = 0, 0, 0
+  for _ = 1, 3000 do
+    Core.Step(game)
+    for _, id in state.trafficIds do
+      local ball = state.balls[id]
+      if ball and ball.transit and ball.transit.stage == "in" and state.traffic[id].kind == "out" then
+        if ball.transit.gate == shut then
+          went += 1
+        else
+          other += 1
+        end
+      end
+    end
+    for _, event in Core.TakeEvents(game) do
+      if event.kind == "BallAdded" and event.gate == shut then
+        came += 1
+      end
+    end
+  end
+  t.eq(came, 0, "a hauler came in by the closed gate")
+  t.eq(went, 0, "a hauler went out by the closed gate")
+  t.ok(other > 0, "haulers should still go out by the gates that are open")
 end)
 
 suite:Case("where order is kept a trader is now and then a freighter, with a great deal of room aboard; nobody flies one where it is not", function(t)
