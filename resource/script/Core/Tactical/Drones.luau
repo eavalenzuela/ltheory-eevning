@@ -45,11 +45,13 @@ local Mend = require("@lt/Core/Tactical/Mend")
 local Mining = require("@lt/Core/Tactical/Mining")
 local Modules = require("@lt/Core/Data/Modules")
 local Pirates = require("@lt/Core/Tactical/Pirates")
+local Rng = require("@lt/Core/Kernel/Rng")
 local Ships = require("@lt/Core/Data/Ships")
 local Space = require("@lt/Core/Tactical/Space")
 local State = require("@lt/Core/Kernel/State")
 local System = require("@lt/Core/Describe/System")
 local Types = require("@lt/Core/Data/Types")
+local Vitals = require("@lt/Core/Tactical/Vitals")
 
 local Drones = {}
 
@@ -124,7 +126,8 @@ function Drones.Cannot(state: State.State, ship: number, type: Kinds.DroneType):
   local levels = Items.Levels(state, ship)
   local skill = type.skill or "drones"
   if levels and math.max(0, levels[skill] or 0) < type.level then
-    return `needs {if skill == "fighters" then "Fighters" else "Drones"} {type.level} for what is in the bay`
+    local called = if skill == "fighters" then "Fighters" elseif skill == "variable.frames" then "Variable Frames" else "Drones"
+    return `needs {called} {type.level} for what is in the bay`
   end
   return nil
 end
@@ -269,6 +272,11 @@ function Drones.Put(state: State.State, ship: State.Ship, ball: State.Ball, type
   Items.Equip(state, drone.id, type.gun, if type.charge ~= "" then type.charge else nil)
   if type.charge ~= "" then
     Items.Add(state, type.charge, 4000, drone.id, "cargo")
+  end
+  -- (a variable frame's pack of swarm missiles, as many as it carries out)
+  if type.pack and type.packCharge then
+    Items.Equip(state, drone.id, type.pack, type.packCharge)
+    Items.Add(state, type.packCharge, type.packRounds or 0, drone.id, "cargo")
   end
   local n = #state.droneIds
   -- (a drone before it is launched, so that what it is counts in how it leaves: a Trident's bonus, Tactical/Vitals)
@@ -590,6 +598,12 @@ function Drones.Step(state: State.State, events: { Event })
           ball.vitals.locks, ball.vitals.running = {}, {}
         end
       elseif drone.returning then
+        if drone.stance then
+          drone.stance, drone.changed = nil, state.tick
+          drone.dash, drone.dashes, drone.range = nil, nil, nil
+          Vitals.Refresh(state, ball)
+          table.insert(events, { kind = "FrameChanged", drone = id, stance = "fighter" })
+        end
         if gap < 300 then
           scoop(state, drone, events)
         elseif not (ball.mode == "approach" and ball.target == owner.id) then
@@ -610,6 +624,19 @@ function Drones.Step(state: State.State, events: { Event })
             drone.target, prey = 0, nil
           end
         end
+        -- (a variable frame changes to a mech close in, and back to a
+        -- fighter to go anywhere else: Data/Drones' MECH)
+        local frame = Kinds.byId[drone.type].craft == "frame"
+        if frame then
+          local want: string? = if prey and Space.Gap(ball :: any, prey :: any) <= Kinds.MECH.transform then "mech" else nil
+          if drone.stance ~= want then
+            drone.stance, drone.changed = want, state.tick
+            drone.dash, drone.dashes, drone.range = nil, nil, nil
+            Vitals.Refresh(state, ball)
+            table.insert(events, { kind = "FrameChanged", drone = id, stance = want or "fighter" })
+          end
+        end
+        local fight = if frame and drone.stance == "mech" then Kinds.MECH.range else FIGHT
         if prey == nil then
           if #ball.vitals.locks > 0 then
             ball.vitals.locks, ball.vitals.running = {}, {}
@@ -618,8 +645,40 @@ function Drones.Step(state: State.State, events: { Event })
             give(state, { kind = "Orbit", actor = id, target = owner.id, range = STATION }, events)
           end
         else
-          if not sentry and not (ball.mode == "orbit" and ball.target == prey.id) then
-            give(state, { kind = "Orbit", actor = id, target = prey.id, range = FIGHT }, events)
+          -- (a mech dashes across its target's line of fire now and then,
+          -- and comes back to circle it nearer or farther: Data/Drones' MECH)
+          local dashing = false
+          if frame and drone.stance == "mech" then
+            local mech = Kinds.MECH
+            local due = drone.dashes or (state.tick + mech.every[1])
+            drone.dashes = due
+            if drone.dash and state.tick < drone.dash then
+              dashing = true
+            elseif state.tick >= due then
+              local rng = Rng.For(state.historySeed, id, state.tick, 2211)
+              -- (square to the line to its target, any way round it)
+              local tx, ty, tz = prey.x - ball.x, prey.y - ball.y, prey.z - ball.z
+              local far = math.max(math.sqrt(tx * tx + ty * ty + tz * tz), 1)
+              tx, ty, tz = tx / far, ty / far, tz / far
+              local ax, ay, az = Rng.Float(rng, -1, 1), Rng.Float(rng, -0.4, 0.4), Rng.Float(rng, -1, 1)
+              local along = ax * tx + ay * ty + az * tz
+              ax, ay, az = ax - tx * along, ay - ty * along, az - tz * along
+              -- (and a little toward it, or away, to stay about its range)
+              local lean = if far > fight * 1.3 then 0.4 elseif far < fight * 0.7 then -0.4 else 0
+              ax, ay, az = ax + tx * lean, ay + ty * lean, az + tz * lean
+              if ax * ax + ay * ay + az * az > 1e-6 then
+                give(state, { kind = "Goto", actor = id, x = ax, y = ay, z = az }, events)
+                drone.dash = state.tick + mech.dash
+                dashing = true
+              end
+              drone.dashes = state.tick + Rng.Int(rng, mech.every[2] - mech.every[1] + 1) + mech.every[1]
+              fight = Rng.Float(rng, mech.ranges[1], mech.ranges[2])
+              drone.range = fight
+            end
+            fight = drone.range or fight
+          end
+          if not dashing and not sentry and not (ball.mode == "orbit" and ball.target == prey.id and ball.range == fight) then
+            give(state, { kind = "Orbit", actor = id, target = prey.id, range = fight }, events)
           end
           local locked, targeted = false, false
           for _, lock in ball.vitals.locks do

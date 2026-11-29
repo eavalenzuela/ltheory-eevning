@@ -15,6 +15,7 @@
 -- out first and their damage applied together, so two ships that kill
 -- each other on the same tick both get their shot off.
 
+local DroneKinds = require("@lt/Core/Data/Drones")
 local Constants = require("@lt/Core/Data/Constants")
 local Attributes = require("@lt/Core/Attributes")
 local Fields = require("@lt/Core/Tactical/Fields")
@@ -943,6 +944,10 @@ local function cycle(state: State.State, ball: State.Ball, index: number, hits: 
       local drone = state.drones[ball.id]
       if drone and state.ships[drone.owner] then
         weapon.damageMultiplier *= 1 + Combat.SWARM * Skills.Level(Items.Levels(state, drone.owner), "swarm.tactics")
+        -- (and a variable frame's gun and missiles for its owner's Variable Frames)
+        if drone.type == "drone.frame" then
+          weapon.damageMultiplier *= 1 + DroneKinds.MECH.damage * Skills.Level(Items.Levels(state, drone.owner), "variable.frames")
+        end
         -- (and for a carrier's own bonus to what it launches: Data/HullBonuses)
         weapon.damageMultiplier *= Ships.Bonus(Ships.byId[state.ships[drone.owner].type], "drones", "damage", Items.Levels(state, drone.owner))
         -- (and a Trident, for its pylon's hull's bonus to it)

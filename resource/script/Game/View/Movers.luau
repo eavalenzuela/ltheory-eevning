@@ -32,6 +32,9 @@
 --             lit strip on it while it is open
 --   telescope stands straight out, drawn right back into the hull in
 --             warp; its tip blinks red, then white, slowly
+--   limb      a variable frame's part (Game/View/Frame): swings from its
+--             fighter's pose to its mech's while its mode ("mech") runs,
+--             and back, each part in its turn ('late'), in about a second
 -- Every rate here is mine.
 
 local Hull = require("@lt/Game/View/Hull")
@@ -76,7 +79,9 @@ local function sectionsAt(sections: { { model: Model, length: number } }, extend
   return at
 end
 
-export type State = { warp: boolean, scan: boolean, aim: vector?, mode: string? }
+-- ('push': the way a variable frame is pushing itself, in the hull's
+-- axes, as long as its push is hard, up to 1: Game/View/Frame's "trail")
+export type State = { warp: boolean, scan: boolean, aim: vector?, mode: string?, push: vector? }
 export type Place = { at: vector, right: vector, up: vector, look: vector, unit: number }
 export type Piece = {
   mover: Hull.Mover,
@@ -95,6 +100,10 @@ export type Piece = {
   shown: number,
   parts: { Object },
   extend: number,
+  -- (a limb's swing now, eased: its axis, as long as its angle)
+  swung: vector,
+  -- (and where it is drawn now, and how turned: for what hangs on it)
+  at: vector, fore: vector, up: vector,
 }
 
 -- Make the objects of a hull's moving parts ('add' makes a thing of a
@@ -114,7 +123,8 @@ function Movers.Make(movers: { Hull.Mover }?, add: (model: Model) -> Object): { 
           table.insert(made, add(section.model))
         end
         return made
-      end)(), extend = if mover.kind == "telescope" then 1 else EXTEND.rest,
+      end)(), extend = if mover.kind == "telescope" then 1 else EXTEND.rest, swung = vector.create(0, 0, 0),
+      at = mover.at, fore = mover.fore, up = mover.up,
     })
   end
   return pieces
@@ -129,6 +139,126 @@ end
 -- (so far toward a figure, at most 'rate' a second)
 local function toward(now: number, wanted: number, rate: number, dt: number): number
   return now + math.clamp(wanted - now, -rate * dt, rate * dt)
+end
+
+-- A turn as a quaternion (w, x, y, z) from a part's fore and up, and back:
+-- for swinging a limb between two poses the shortest way.
+type Quat = { number }
+local function quatOf(fore: vector, up: vector): Quat
+  local z = vector.normalize(fore)
+  local y = vector.normalize(up - z * vector.dot(up, z))
+  local x = vector.cross(y, z)
+  local m00, m11, m22 = x.x, y.y, z.z
+  local trace = m00 + m11 + m22
+  if trace > 0 then
+    local s = math.sqrt(trace + 1) * 2
+    return { 0.25 * s, (y.z - z.y) / s, (z.x - x.z) / s, (x.y - y.x) / s }
+  elseif m00 > m11 and m00 > m22 then
+    local s = math.sqrt(1 + m00 - m11 - m22) * 2
+    return { (y.z - z.y) / s, 0.25 * s, (y.x + x.y) / s, (z.x + x.z) / s }
+  elseif m11 > m22 then
+    local s = math.sqrt(1 + m11 - m00 - m22) * 2
+    return { (z.x - x.z) / s, (y.x + x.y) / s, 0.25 * s, (z.y + y.z) / s }
+  end
+  local s = math.sqrt(1 + m22 - m00 - m11) * 2
+  return { (x.y - y.x) / s, (z.x + x.z) / s, (z.y + y.z) / s, 0.25 * s }
+end
+local function slerp(a: Quat, b: Quat, t: number): Quat
+  local dot = a[1] * b[1] + a[2] * b[2] + a[3] * b[3] + a[4] * b[4]
+  local sign = if dot < 0 then -1 else 1
+  dot = math.abs(dot)
+  local wa, wb
+  if dot > 0.9995 then
+    wa, wb = 1 - t, t
+  else
+    local theta = math.acos(dot)
+    local sinT = math.sin(theta)
+    wa, wb = math.sin((1 - t) * theta) / sinT, math.sin(t * theta) / sinT
+  end
+  local q = { wa * a[1] + wb * sign * b[1], wa * a[2] + wb * sign * b[2], wa * a[3] + wb * sign * b[3], wa * a[4] + wb * sign * b[4] }
+  local n = math.sqrt(q[1] * q[1] + q[2] * q[2] + q[3] * q[3] + q[4] * q[4])
+  return { q[1] / n, q[2] / n, q[3] / n, q[4] / n }
+end
+-- (what a quaternion turns z and y to: a part's fore and up)
+local function axesOf(q: Quat): (vector, vector)
+  local w, x, y, z = q[1], q[2], q[3], q[4]
+  local fore = vector.create(2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y))
+  local up = vector.create(2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x))
+  return fore, up
+end
+-- How long a variable frame takes to change, s (mine).
+Movers.CHANGE = 1.6
+-- How much of a change one part's own move takes (mine).
+local LIMB_SPAN = 0.45
+-- How far a mech's gun arm and head turn to what it fights at the most,
+-- and its legs swing back from a full push, radians; how quickly they
+-- follow (mine).
+local SWING_AIM, SWING_TRAIL, SWING_EASE = 0.8, 0.6, 5
+
+-- A pose as seen from another: where it is and how it is turned in that
+-- one's own axes (its x the cross of its up and its fore); and back.
+local function toLocal(at: vector, fore: vector, up: vector, p: vector, f: vector, u: vector): (vector, vector, vector)
+  local z = vector.normalize(fore)
+  local y = vector.normalize(up - z * vector.dot(up, z))
+  local x = vector.cross(y, z)
+  local d = p - at
+  return vector.create(vector.dot(d, x), vector.dot(d, y), vector.dot(d, z)), vector.create(vector.dot(f, x), vector.dot(f, y), vector.dot(f, z)),
+    vector.create(vector.dot(u, x), vector.dot(u, y), vector.dot(u, z))
+end
+local function fromLocal(at: vector, fore: vector, up: vector, p: vector, f: vector, u: vector): (vector, vector, vector)
+  local z = vector.normalize(fore)
+  local y = vector.normalize(up - z * vector.dot(up, z))
+  local x = vector.cross(y, z)
+  return at + x * p.x + y * p.y + z * p.z, x * f.x + y * f.y + z * f.z, x * u.x + y * u.y + z * u.z
+end
+
+-- A way from 'a' to 'b' so far ('t'): turned from the one to the other,
+-- its length from the one to the other, so that what hangs at the end of
+-- it goes round what it hangs on, not through it ('aside': the way to go
+-- round when the two are opposite).
+local function round(a: vector, b: vector, t: number, aside: vector): vector
+  local la, lb = vector.magnitude(a), vector.magnitude(b)
+  if la < 1e-5 or lb < 1e-5 then
+    return a + (b - a) * t
+  end
+  local da, db = a / la, b / lb
+  local angle = math.acos(math.clamp(vector.dot(da, db), -1, 1))
+  local axis = vector.cross(da, db)
+  if vector.magnitude(axis) < 1e-5 then
+    if angle < 1 then
+      return a + (b - a) * t
+    end
+    axis = vector.cross(da, aside)
+    if vector.magnitude(axis) < 1e-5 then
+      axis = vector.cross(da, vector.create(0, 1, 0))
+    end
+  end
+  local c, s = math.cos(angle * t), math.sin(angle * t)
+  local k = vector.normalize(axis)
+  local turned = da * c + vector.cross(k, da) * s + k * (vector.dot(k, da) * (1 - c))
+  return turned * (la + (lb - la) * t)
+end
+
+-- Where a limb that hangs on another is, so far ('t') between its poses:
+-- its own poses as seen from its parent's (each in its mode), taken from
+-- the one to the other round the parent, and put where the parent is
+-- now ('at', 'fore', 'up'). It never leaves the part it hangs on.
+function Movers.HungAt(m: Hull.Mover, parent: Hull.Mover, t: number, at: vector, fore: vector, up: vector): (vector, vector, vector)
+  local fp, ff, fu = toLocal(parent.at, parent.fore, parent.up, m.at, m.fore, m.up)
+  local mp, mf, mu = toLocal(parent.toAt or parent.at, parent.toFore or parent.fore, parent.toUp or parent.up,
+    m.toAt or m.at, m.toFore or m.fore, m.toUp or m.up)
+  local lf, lu = axesOf(slerp(quatOf(ff, fu), quatOf(mf, mu), t))
+  local lp = round(fp, mp, t, vector.create(1, 0, 0))
+  return fromLocal(at, fore, up, lp, lf, lu)
+end
+
+-- Where a limb is, and how it is turned, so far ('t', 0 to 1) from its fighter's pose to its mech's.
+function Movers.LimbAt(m: Hull.Mover, t: number): (vector, vector, vector)
+  local toAt, toFore, toUp = m.toAt or m.at, m.toFore or m.fore, m.toUp or m.up
+  local fore, up = axesOf(slerp(quatOf(m.fore, m.up), quatOf(toFore, toUp), t))
+  -- (out round the body, at the middle of its way)
+  local arc = m.arc or vector.create(0, 0, 0)
+  return m.at + (toAt - m.at) * t + arc * math.sin(math.pi * t), fore, up
 end
 
 -- (an angle's nearest likeness to another, so easing goes the short way round)
@@ -256,6 +386,53 @@ function Movers.Animate(pieces: { Piece }, place: Place, time: number, dt: numbe
     elseif kind == "spar" then
       local angle = time * (m.rate or 0) + m.phase
       stand(piece.object, m.at, about(d, n, angle), n)
+    elseif kind == "limb" then
+      -- (the change runs one way or the other; each part swings in its turn, eased)
+      piece.open = toward(piece.open, if state.mode ~= nil and state.mode == m.mode then 1 else 0, 1 / Movers.CHANGE, dt)
+      -- (each part in its turn: it moves while the change is between its
+      -- 'late' and so much after, the last of them ending as the change
+      -- does; backward, the last to come is the first to go)
+      local late = m.late or 0
+      local u = math.clamp((piece.open - late) / LIMB_SPAN, 0, 1)
+      local s = u * u * (3 - 2 * u)
+      -- (what hangs on another is carried by it: drawn where that is now)
+      local parent = if m.parent then pieces[m.parent] else nil
+      local at, fore, up
+      if parent then
+        at, fore, up = Movers.HungAt(m, parent.mover, s, parent.at, parent.fore, parent.up)
+      else
+        at, fore, up = Movers.LimbAt(m, s)
+      end
+      -- (as the mech, swung: turned toward what it fights, or swung back
+      -- from its push, about its shoulder or hip, eased)
+      local swing, pivot = m.swing, m.pivot
+      if swing and pivot then
+        local want = vector.create(0, 0, 0)
+        local aim, push = state.aim, state.push
+        if swing == "aim" and aim and state.mode == m.mode and vector.magnitude(aim) > 1e-3 then
+          local to = vector.normalize(aim)
+          local axis = vector.cross(vector.create(0, 0, 1), to)
+          if vector.magnitude(axis) > 1e-4 then
+            local angle = math.min(math.acos(math.clamp(to.z, -1, 1)), SWING_AIM)
+            want = vector.normalize(axis) * angle
+          end
+        elseif swing == "trail" and push and state.mode == m.mode and vector.magnitude(push) > 1e-3 then
+          -- (the leg's foot swung away from the push: about the axis square to down and the push)
+          local axis = vector.cross(vector.create(0, -1, 0), -push)
+          if vector.magnitude(axis) > 1e-4 then
+            want = vector.normalize(axis) * (math.min(vector.magnitude(push), 1) * SWING_TRAIL)
+          end
+        end
+        piece.swung += (want - piece.swung) * (1 - math.exp(-SWING_EASE * dt))
+        local angle = vector.magnitude(piece.swung) * s
+        if angle > 1e-4 then
+          local k = vector.normalize(piece.swung)
+          at = pivot + about(at - pivot, k, angle)
+          fore, up = about(fore, k, angle), about(up, k, angle)
+        end
+      end
+      piece.at, piece.fore, piece.up = at, fore, up
+      stand(piece.object, at, fore, up)
     elseif kind == "vane" then
       -- (open while its mode runs: eased, slow at either end)
       piece.open = toward(piece.open, if state.mode ~= nil and state.mode == m.mode then 1 else 0, 0.5, dt)

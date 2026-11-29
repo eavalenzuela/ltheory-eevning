@@ -6,6 +6,13 @@ release" and the ones under it as "Before that": write a release's
 section before publishing it. A section is a line beginning `## ` and
 the lines beginning `- ` under it.
 
+## Variable frames: fighters that transform
+
+- A new kind of carrier craft, the Variable Frame: it flies out as a fighter and changes into a mech when it closes with what it fights. As a mech it is harder to see and to hit. It dashes across its target's line of fire, circles it near and far, leans into each push with its thrusters swivelling, and holds its gun in both hands on its target, firing swarm missiles from its pack as well. Recalled, it changes back to a fighter and flies home.
+- The change is a sequence: legs down, the airframe standing, wings folded onto the back, arms out, the nose over the chest, the head up, the gun in hand. Every part stays on what it hangs on.
+- A new skill, Variable Frames (after Fighters 3), to launch them from any carrier, supercarrier or ultracapital; each level adds to their gun and missiles.
+- Every human people's carriers now carry them among their fighters, and so do the pirates' Warren and Matriarch.
+
 ## Bigger pirates in lawless space
 
 - A pirate stronghold now lives up to its name: battleships keep it, and in lawless space one of the pirates' capitals leads them, a captain aboard.

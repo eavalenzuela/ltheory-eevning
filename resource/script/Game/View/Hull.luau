@@ -19,6 +19,7 @@
 
 local Arms = require("@lt/Game/View/Arms")
 local Craft = require("@lt/Game/View/Craft")
+local Frame = require("@lt/Game/View/Frame")
 local Imported = require("@lt/Game/View/Imported")
 local Int = require("@lt/Int")
 local Paints = require("@lt/Core/Data/Paints")
@@ -2954,7 +2955,17 @@ export type Mover = { kind: string, model: Model, head: Model?, glow: Model?, at
   -- a whip's mast drawn at each step of its curl from straight up (the
   -- first) to lying back along the hull (the last), and the curl it has
   -- at rest, 0 to 1; a segmented one's sections, foot first, each so long)
-  design: string?, heads: { Model }?, curl: number?, sections: { { model: Model, length: number } }? }
+  design: string?, heads: { Model }?, curl: number?, sections: { { model: Model, length: number } }?,
+  -- (a variable frame's part, a "limb": where it is and how it is turned as
+  -- the mech has it, its fighter's being 'at', 'fore' and 'up'; how late
+  -- in the change it moves, 0 to about a half; and its thrusters, where in
+  -- its own frame and the way their fire leaves: Game/View/Frame)
+  toAt: vector?, toFore: vector?, toUp: vector?, late: number?,
+  nozzles: { { at: vector, way: vector, radius: number } }?,
+  -- (and as the mech, "aim" or "trail" about 'pivot': Game/View/Frame's swing;
+  -- and how far it swings out at the middle of a change; and the part it
+  -- hangs on, by its place in the list, which carries it as it changes)
+  swing: string?, pivot: vector?, arc: vector?, parent: number? }
 
 -- What a moving part is made of before it is a model: boxes in its own
 -- frame (its 'up' its y, its 'fore' its z, its pivot the origin) in the
@@ -2968,7 +2979,9 @@ type Bit = { part: number, center: vector, half: vector, turn: vector?, bevel: n
   lead: { vector }?, trail: { vector }?, thick: { number }? }
 type MoverSpec = { kind: string, at: vector, up: vector, fore: vector, bits: { Bit }, head: { Bit }?, glow: { Bit }?,
   headAt: number?, lean: number?, rate: number?, open: number?, mode: string?, pace: number, phase: number, out: vector?,
-  design: string?, heads: { { Bit } }?, curl: number?, sections: { { bits: { Bit }, length: number } }? }
+  design: string?, heads: { { Bit } }?, curl: number?, sections: { { bits: { Bit }, length: number } }?,
+  toAt: vector?, toFore: vector?, toUp: vector?, late: number?, nozzles: { { at: vector, way: vector, radius: number } }?,
+  swing: string?, pivot: vector?, arc: vector?, parent: number? }
 
 local LAMP_RED, LAMP_GREEN, LAMP_WHITE = Plates.LAMP_RED, Plates.LAMP_GREEN, Plates.LAMP_WHITE
 local BOW, STERN = v(0, 0, 1), v(0, 0, -1)
@@ -4095,6 +4108,10 @@ type Design = {
   -- of hardpoints, which is of what is mounted, is not kept on it. A
   -- small craft's: Game/View/Craft.)
   inbuilt: boolean?,
+  -- (How far it reaches from its middle, in its model's units, where its
+  -- model is not all of it: a variable frame's is a core, its parts all
+  -- moving parts of their own. Game/View/Frame.)
+  radius: number?,
   -- (A bigger ship is plated in more and smaller sheets for its size:
   -- it is one of the things that says how big it is.)
   sheets: number?,
@@ -4578,6 +4595,81 @@ for type, pick in CRAFTED do
   end
 end
 end
+
+-- A variable frame (Game/View/Frame): a core that does not move, and
+-- every part of it a moving part ("limb") with a fighter's pose and a
+-- mech's. One manner for every human people (the owner's, 2026-11-28),
+-- in the fighters' look. Its gun and its pack are built into it: their
+-- hardpoints are only where its shots leave from.
+function Small.Frame(seed: number): Design
+  local design: Design
+  local made = Frame.Make(seed)
+  local G = 1 / GROWN
+  local function scaled(bits: { Frame.Bit }): { Bit }
+    local out: { Bit } = {}
+    local function times(points: { vector }?): { vector }?
+      if points == nil then
+        return nil
+      end
+      local made: { vector } = {}
+      for _, point in points do
+        table.insert(made, point * G)
+      end
+      return made
+    end
+    local function each(numbers: { number }?): { number }?
+      if numbers == nil then
+        return nil
+      end
+      local made: { number } = {}
+      for _, n in numbers do
+        table.insert(made, n * G)
+      end
+      return made
+    end
+    for _, bit in bits do
+      table.insert(out, { part = bit.part, center = bit.center * G, half = bit.half * G, turn = bit.turn, bevel = bit.bevel,
+        revolve = times(bit.revolve), sides = bit.sides, closed = bit.closed, tube = times(bit.tube), radii = each(bit.radii),
+        lead = times(bit.lead), trail = times(bit.trail), thick = each(bit.thick) })
+    end
+    return out
+  end
+  local mouth = made.muzzle
+  local point: Hardpoint = { { at = mouth, up = v(0, 1, 0), fore = v(0, 0, 1) }, { at = mouth, up = v(0, -1, 0), fore = v(0, 0, 1) } }
+  design = { faction = "talmar", look = Small.Look("fighter"), sheets = Small.SHEETS, fine = MANNER_FINE, moves = true, inbuilt = true,
+    radius = made.radius, turrets = { point }, launchers = { point }, fit = {},
+    draw = function(b: Builder, specs: { MoverSpec }?)
+      for _, bit in made.core do
+        Plates.Block(b, bit.part, bit.center, bit.half, bit.turn, bit.bevel)
+      end
+      if specs then
+        -- (each part's parent, by its place among them: the list is in the parts' order)
+        local place: { [string]: number } = {}
+        for index, part in made.parts do
+          place[part.name] = index
+        end
+        for _, part in made.parts do
+          local nozzles: { { at: vector, way: vector, radius: number } }? = nil
+          if part.nozzles then
+            nozzles = {}
+            for _, nozzle in part.nozzles :: { { at: vector, way: vector, radius: number } } do
+              table.insert(nozzles :: { { at: vector, way: vector, radius: number } },
+                { at = nozzle.at * G, way = nozzle.way, radius = nozzle.radius * G })
+            end
+          end
+          table.insert(specs, { kind = "limb", at = part.fighter.at * G, fore = part.fighter.fore, up = part.fighter.up,
+            toAt = part.mech.at * G, toFore = part.mech.fore, toUp = part.mech.up, late = part.late, mode = "mech",
+            bits = scaled(part.bits), pace = 1, phase = 0, nozzles = nozzles, swing = part.swing,
+            pivot = if part.pivot then part.pivot * G else nil, arc = if part.arc then part.arc * G else nil,
+            parent = if part.parent then place[part.parent] else nil })
+        end
+      end
+    end }
+  return design
+end
+-- (the owner's pick of its seed, 2026-11-28)
+Small.FRAME_SEED = 5
+designs["drone.hull.frame"] = Small.Frame(Small.FRAME_SEED)
 
 -- A sentry drone (Game/View/Craft's Sentry): a ball with a turret on a
 -- base above it and another below, a hardpoint's two mounts, and the
@@ -5322,6 +5414,16 @@ local function moversOf(specs: { MoverSpec }, look: Look, bend: ((p: vector) -> 
       glow = if spec.glow then make(spec.glow, index * 7.31 + 2) else nil, at = place(spec.at), up = spec.up, fore = spec.fore,
       headAt = if spec.headAt then spec.headAt * GROWN * scale else nil, lean = spec.lean, rate = spec.rate, open = spec.open,
       mode = spec.mode, pace = spec.pace, phase = spec.phase, out = spec.out, design = spec.design, curl = spec.curl,
+      toAt = if spec.toAt then place(spec.toAt) else nil, toFore = spec.toFore, toUp = spec.toUp, late = spec.late,
+      swing = spec.swing, pivot = if spec.pivot then place(spec.pivot) else nil,
+      arc = if spec.arc then spec.arc * GROWN * scale else nil, parent = spec.parent,
+      nozzles = if spec.nozzles then (function(): { { at: vector, way: vector, radius: number } }
+        local made: { { at: vector, way: vector, radius: number } } = {}
+        for _, nozzle in spec.nozzles :: { { at: vector, way: vector, radius: number } } do
+          table.insert(made, { at = nozzle.at * GROWN * scale, way = nozzle.way, radius = nozzle.radius * GROWN * scale })
+        end
+        return made
+      end)() else nil,
       heads = if spec.heads then (function(): { Model }
         local made: { Model } = {}
         for step, bits in spec.heads :: { { Bit } } do
@@ -5458,7 +5560,7 @@ function Hull.Build(type: string, pirate: boolean?, rank: number?, paint: string
         `a hardpoint of {type} is not a pair of mounts on opposite sides`)
     end
   end
-  local radius = math.max(size.x, size.y, size.z) / 2
+  local radius = design.radius or math.max(size.x, size.y, size.z) / 2
   assert(design.reach == nil or math.abs(design.reach - radius) < 0.03 * radius,
     `the design of {type} says it is drawn {design.reach} long each way, and it came out {radius}`)
   -- A hardpoint is never on a surface too small for what stands on it
@@ -5568,6 +5670,16 @@ end
 -- A sentry drone of a seed (for the hull browser, until one is picked):
 -- built as a hull of the game is, with its turrets' mounts, what it is
 -- drawn carrying, and its antennas. Made once and kept.
+-- A variable frame of a seed's (Game/View/Frame), for the hull browser:
+-- its core, and every part of it a moving part.
+function Hull.Frame(seed: number): Built?
+  local key = `frame.{seed}`
+  if designs[key] == nil then
+    designs[key] = Small.Frame(seed)
+  end
+  return Hull.Build(key)
+end
+
 function Hull.Sentry(seed: number): Built?
   local key = `sentry.{seed}`
   if designs[key] == nil then

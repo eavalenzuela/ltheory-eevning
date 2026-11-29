@@ -23,7 +23,11 @@ export type DroneType = {
   id: string, name: string, volume: number, basePrice: number,
   hull: string, role: "combat" | "mining" | "repair", gun: string, charge: string,
   level: number, tech: number?, base: string?,
-  craft: string?,       -- "fighter" or "bomber"; nil for a drone
+  craft: string?,       -- "fighter", "bomber" or "frame"; nil for a drone
+  -- a variable frame's second weapon, a pack of swarm missiles: the
+  -- launcher, what it throws, and how many it carries out (refilled only
+  -- by being taken aboard again)
+  pack: string?, packCharge: string?, packRounds: number?,
   skill: string?,       -- the skill 'level' is of: "drones" if not said
   pylon: boolean?,      -- launched only from a Fighter Pylon (Data/Modules), never from a bay
   sentry: boolean?,     -- does not move: fights from where it was put out (Tactical/Drones)
@@ -73,6 +77,29 @@ table.insert(Drones.list, { id = "drone.fighter", name = "Fighter", volume = 150
   role = "combat", gun = "fighter.cannon", charge = "ammo.fusion.medium", level = 1, craft = "fighter", skill = "fighters" })
 table.insert(Drones.list, { id = "drone.bomber", name = "Bomber", volume = 300, basePrice = 12000000, hull = "drone.hull.bomber",
   role = "combat", gun = "bomber.rack", charge = "missile.siege.explosive", level = 3, craft = "bomber", skill = "fighters" })
+
+-- A variable frame (the owner, 2026-11-28): a fighter that transforms,
+-- flying out as a fighter and fighting as a mech, close in, strafing,
+-- with a gun in hand and a pack of swarm missiles ("we have the swarm
+-- missiles that are themselves derived from mecha animes"). Every human
+-- people's carriers have them, the pirates' too. It takes the Variable
+-- Frames skill (Data/Skills), and is launched from any bay that launches
+-- fighters. (Its volume, price, gun and pack mine.)
+table.insert(Drones.list, { id = "drone.frame", name = "Variable Frame", volume = 200, basePrice = 7000000, hull = "drone.hull.frame",
+  role = "combat", gun = "fighter.cannon", charge = "ammo.fusion.medium", level = 1, craft = "frame", skill = "variable.frames",
+  pack = "launcher.swarm.small", packCharge = "missile.light.kinetic", packRounds = 36 })
+
+-- How a variable frame fights as a mech (Tactical/Drones, Tactical/
+-- Vitals): it changes from a fighter within 'transform' m of what it is
+-- after, circles it at 'range' m, and shows 'signature' of its signature
+-- and flies at 'speed' of its speed while it does. Its owner's Variable
+-- Frames skill adds 'damage' a level to its gun and missiles. (Mine.)
+Drones.MECH = { transform = 2500, range = 450, signature = 0.6, speed = 0.85, damage = 0.04,
+  -- (and it does not only circle: every few seconds ('every', s, the least
+  -- and the most) it dashes ('dash' s) across its target's line of fire,
+  -- and comes back to circle it nearer or farther ('ranges', m): the
+  -- owner's mech fighters, 2026-11-28, "advanced movement")
+  every = { 3, 6 }, dash = 2, ranges = { 320, 650 } }
 
 -- The Drowned's Trident (the owner, 2026-11-19): "a specially-designed
 -- one, that has fighter-like damage, but can only be launched via" the

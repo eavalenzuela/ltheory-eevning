@@ -214,7 +214,7 @@ local KINDS: { Kind } = {
   { id = "warren", hull = "carrier.warren", name = "Pirate Warren", range = 40000, bounty = 0, tags = 20,
     fit = { { "shield.extender.xl" }, { "shield.extender.xl" }, { "disruptor.warp.capital" }, { "armor.plate.xl" }, { "armor.plate.xl" },
       { "damage.control" }, { "armor.repairer.xl" } },
-    bay = { { type = "drone.fighter", count = 10 } } },
+    bay = { { type = "drone.fighter", count = 6 }, { type = "drone.frame", count = 4 } } },
   { id = "tyrant", hull = "dreadnought.tyrant", name = "Pirate Tyrant", range = 30000, bounty = 0, tags = 25,
     -- (a dreadnought's guns are many and large; the siege dreadnought's few and of the capital size: the owner's ladder)
     fit = all(times(14, "autocannon.large", "ammo.emp.large"), times(6, "launcher.torpedo"),
@@ -227,7 +227,7 @@ local KINDS: { Kind } = {
   { id = "matriarch", hull = "supercarrier.matriarch", name = "Pirate Matriarch", range = 50000, bounty = 0, tags = 40,
     fit = { { "shield.extender.xl" }, { "shield.extender.xl" }, { "disruptor.warp.capital" }, { "armor.plate.xl" }, { "armor.plate.xl" },
       { "damage.control" }, { "armor.repairer.xl" }, { "neutraliser.xl" }, { "neutraliser.xl" } },
-    bay = { { type = "drone.fighter", count = 15 }, { type = "drone.bomber", count = 6 } } },
+    bay = { { type = "drone.fighter", count = 10 }, { type = "drone.frame", count = 5 }, { type = "drone.bomber", count = 6 } } },
   -- Not of the ladder either: what a camp is built of (Tactical/Assault).
   -- They stand where they are. The stores do nothing; the emplacements
   -- throw missiles at whatever of the pilot's side comes in reach.

@@ -126,6 +126,69 @@ end
 
 -- GameDebug.Order("Undock"), GameDebug.Order("WarpTo", "belt"),
 -- GameDebug.Order("Orbit", "asteroid", 5000)
+-- For a picture of variable frames (Data/Drones): 'count' of them in the
+-- pilot's drone bay, the skills to fly them, and launched. And a camera
+-- on the first of them out ('zoom' its radii off, 'yaw', 'pitch'), or on
+-- nothing with no zoom ('count' 0: they are sent at the nearest pirate).
+-- Returns how many are out.
+function Debug.Frames(count: number?, zoom: number?, yaw: number?, pitch: number?): number
+  local state = session.game.state
+  if count and count > 0 then
+    state.skills.fighters, state.skills["variable.frames"], state.skills.drones = 5, 5, 5
+    Items.Add(state, "drone.frame", count, state.player.ship, "dronebay")
+    Session.Do(session, { kind = "LaunchDrones", actor = 0 })
+  end
+  local out = Core.Query.Drones(session.game).out
+  -- (and, given 'count' 0, sent at the nearest ship on the grid that would fire on the pilot)
+  if count == 0 then
+    local me = state.balls[state.player.ship]
+    local best, far = 0, math.huge
+    for _, id in state.pilotIds do
+      local ball = state.balls[id]
+      if me and ball and ball.grid == me.grid and ball.system == me.system and state.drones[id] == nil then
+        local gap = math.sqrt((ball.x - me.x) ^ 2 + (ball.y - me.y) ^ 2 + (ball.z - me.z) ^ 2)
+        if gap < far then
+          best, far = id, gap
+        end
+      end
+    end
+    if best ~= 0 then
+      Session.Do(session, { kind = "EngageDrones", actor = 0, target = best })
+    end
+  end
+  local first: number? = nil
+  for _, id in state.droneIds do
+    if state.drones[id].owner == state.player.ship and state.drones[id].type == "drone.frame" then
+      first = first or id
+    end
+  end
+  scene.director = if zoom and first then { target = first, zoom = zoom, pitch = pitch or 1.4, spin = 0, yaw = yaw or 0, aside = 0,
+    fresh = true } else nil
+  return out
+end
+
+-- The pilot's variable frames out: how many, how many fight as mechs,
+-- and how far the first is from its target and from the pilot's ship, m.
+function Debug.FrameState(): (number, number, number, number)
+  local state = session.game.state
+  local me = state.balls[state.player.ship]
+  local count, mechs, toPrey, toMe = 0, 0, -1, -1
+  for _, id in state.droneIds do
+    local drone = state.drones[id]
+    local ball = state.balls[id]
+    if drone.owner == state.player.ship and drone.type == "drone.frame" and ball then
+      count += 1
+      mechs += if drone.stance == "mech" then 1 else 0
+      if count == 1 then
+        local prey = state.balls[drone.target]
+        toPrey = if prey then math.floor(math.sqrt((prey.x - ball.x) ^ 2 + (prey.y - ball.y) ^ 2 + (prey.z - ball.z) ^ 2)) else -1
+        toMe = if me then math.floor(math.sqrt((me.x - ball.x) ^ 2 + (me.y - ball.y) ^ 2 + (me.z - ball.z) ^ 2)) else -1
+      end
+    end
+  end
+  return count, mechs, toPrey, toMe
+end
+
 -- Fly the pilot's ship a way (Space's "Goto"): x, y, z of a direction.
 function Debug.Head(x: number, y: number, z: number): boolean
   return Session.Do(session, { kind = "Goto", actor = 0, x = x, y = y, z = z })

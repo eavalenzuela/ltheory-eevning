@@ -625,7 +625,14 @@ export type Job = {
 -- back, and whether it was near enough its owner, last tick, to be
 -- taken aboard if the owner left.
 -- (A Trident's 'pylon' is the Fighter Pylon item it goes back onto: Tactical/Drones.)
-export type Drone = { ship: number, owner: number, type: string, target: number, returning: boolean, near: boolean, pylon: number? }
+export type Drone = { ship: number, owner: number, type: string, target: number, returning: boolean, near: boolean, pylon: number?,
+  -- a variable frame's (Tactical/Drones): "mech" while it fights close in,
+  -- nil while it flies as a fighter; and the tick it last changed
+  stance: string?, changed: number?,
+  -- and as a mech, the tick its dash ends, and the tick it next dashes
+  dash: number?, dashes: number?,
+  -- and the range it circles at now
+  range: number? }
 
 -- A scan probe a pilot has put out (Tactical/Sites): where it is, and
 -- the tick it runs down at; how strong it reads, from the launcher it

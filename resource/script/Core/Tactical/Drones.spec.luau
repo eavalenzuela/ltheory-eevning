@@ -500,18 +500,29 @@ suite:Case("a people's carrier is fitted with fighters, and with a pirate for it
   local Traffic = require("@lt/Core/Tactical/Traffic")
   local game, me = flying("frigate.akashi", 0, 5)
   local state = game.state
-  -- (fitted as a people's ship is, from its list: fighters in the bay, and bombers where there is room for them)
+  -- (fitted as a people's ship is, from its list: fighters and variable frames in the bay, and bombers where
+  -- there is room for them; an alien people's has no frames)
   local kind = Traffic.Fitted("carrier.scoppo", "projectile", "Talmar Carrier")
-  t.eq(kind.bay, { { type = "drone.fighter", count = 10 } })
-  t.eq(#(Traffic.Fitted("supercarrier.nullo", "projectile", "Talmar Supercarrier").bay or {}), 2)
+  t.eq(kind.bay, { { type = "drone.fighter", count = 6 }, { type = "drone.frame", count = 4 } })
+  t.eq(#(Traffic.Fitted("supercarrier.nullo", "projectile", "Talmar Supercarrier").bay or {}), 3)
+  for _, hull in Ships.list do
+    local people = require("@lt/Core/Data/Factions").byId[hull.lineage]
+    if Ships.Carries(hull, "fighter") and people and people.kind == "alien" then
+      local bay: { { type: string, count: number } } = Traffic.Fitted(hull.id, "projectile", "Alien Carrier").bay or {}
+      for _, stack in bay do
+        t.ok(stack.type ~= "drone.frame", `{hull.id}, an alien people's, carries variable frames`)
+      end
+    end
+  end
   t.eq(Traffic.Fitted("battleship.losiano", "projectile", "Talmar Battleship").bay, nil)
   local carrier = Space.NewShip(state, "carrier.scoppo", "Talmar Carrier", "talmar", 0)
   Pirates.Equip(state, carrier, kind)
-  local fighters = 0
+  local fighters, frames = 0, 0
   for _, item in Items.In(state, carrier.id, "dronebay") do
     fighters += if item.type == "drone.fighter" then item.quantity else 0
+    frames += if item.type == "drone.frame" then item.quantity else 0
   end
-  t.eq(fighters, 10)
+  t.eq({ fighters, frames }, { 6, 4 })
   local ball = Space.Launch(state, carrier, me.system, me.x + 1000, me.y, me.z)
   ball.grid = me.grid
   local pirate = Pirates.Spawn(state, Pirates.kindById.raider, me.system, me.x + 20000, me.y, me.z, me.grid)
@@ -524,6 +535,93 @@ suite:Case("a people's carrier is fitted with fighters, and with a pirate for it
   for _, drone in out do
     t.eq(drone.target, pirate.id)
   end
+end)
+
+-- (the owner, 2026-11-28: transforming mech fighters, "Variable Frames")
+suite:Case("a variable frame takes Variable Frames to launch, carries a gun and swarm missiles, and fights close in as a mech", function(t)
+  local game, me = flying("carrier.azayake", 0, 5)
+  local state = game.state
+  state.skills.fighters = 5
+  Items.Add(state, "drone.frame", 4, me.id, "dronebay")
+  t.eq(refused(game, { kind = "LaunchDrones", actor = 0 }), "needs Variable Frames 1 for what is in the bay")
+  state.skills["variable.frames"] = 1
+  t.ok((submit(game, { kind = "LaunchDrones", actor = 0 })))
+  local out = Drones.Out(state, me.id)
+  t.eq(#out, 4)
+  local frame = out[1]
+  t.eq(state.ships[frame.ship].type, "drone.hull.frame")
+  -- (its gun and its pack, the pack loaded, and no more missiles than it carries out)
+  local fitted: { [string]: boolean } = {}
+  for _, item in Items.Fitted(state, frame.ship) do
+    fitted[item.type] = true
+  end
+  t.ok(fitted["fighter.cannon"] and fitted["launcher.swarm.small"], "a frame should carry a gun and a swarm launcher")
+  local missiles = 0
+  for _, item in Items.In(state, frame.ship, "cargo") do
+    missiles += if item.type == "missile.light.kinetic" then item.quantity else 0
+  end
+  t.ok(missiles > 0 and missiles <= Kinds.byId["drone.frame"].packRounds :: number, `{missiles} missiles carried`)
+  -- Keeping station on its carrier it is a fighter.
+  steps(game, 5)
+  t.eq(frame.stance, nil)
+  local flying = state.balls[frame.ship].vitals.signature
+  -- Sent at a pirate, it closes as a fighter and fights as a mech: harder to see, circling closer.
+  -- (a battlecruiser, that lasts a while against four of them)
+  local prey = Pirates.Spawn(state, Pirates.kindById.brigand, me.system, me.x + 15000, me.y, me.z, me.grid)
+  state.pilots[prey.id] = nil
+  State.RemoveId(state.pilotIds, prey.id)
+  t.ok((submit(game, { kind = "EngageDrones", actor = 0, target = prey.id })))
+  t.eq(frame.stance, nil, "a frame turned mech twelve kilometres off")
+  local mech = false
+  for _ = 1, 120 do
+    Core.Step(game)
+    if frame.stance == "mech" then
+      mech = true
+      break
+    end
+  end
+  t.ok(mech, "a frame never turned mech by its prey")
+  local ball = state.balls[frame.ship]
+  t.near(ball.vitals.signature / flying, Kinds.MECH.signature, 0.01)
+  -- As a mech it dashes across its prey's line of fire every few seconds, and circles it nearer or farther between.
+  local dashes, ranges = 0, {} :: { [number]: boolean }
+  local dashing = false
+  for _ = 1, 30 do
+    Core.Step(game)
+    if frame.stance ~= "mech" then
+      break
+    end
+    if ball.mode == "goto" and not dashing then
+      dashes += 1
+    end
+    dashing = ball.mode == "goto"
+    if ball.mode == "orbit" then
+      t.ok(ball.range >= Kinds.MECH.ranges[1] and ball.range <= Kinds.MECH.ranges[2], `circling at {ball.range} m`)
+      ranges[math.floor(ball.range)] = true
+    end
+  end
+  t.ok(dashes >= 3, `{dashes} dashes in thirty seconds`)
+  local kinds = 0
+  for _ in ranges do
+    kinds += 1
+  end
+  t.ok(kinds >= 2, "it circled at one range only")
+  -- Called back, it is a fighter again, and in the bay.
+  t.ok((submit(game, { kind = "RecallDrones", actor = 0 })))
+  t.eq(frame.stance, nil)
+  for _ = 1, 300 do
+    Core.Step(game)
+    if Core.Query.Drones(game).out == 0 then
+      break
+    end
+  end
+  t.eq(Core.Query.Drones(game).out, 0)
+  -- A battleship has no bay for one; the skill's book is to be had.
+  t.ok(Types.Get(require("@lt/Core/Data/Skills").Book("variable.frames")) ~= nil, "no Variable Frames skill book")
+  t.ok(not Ships.Carries(Ships.byId["battleship.owari"], "frame"))
+  -- Out, they are in the save, their stance with them.
+  local data, length = Core.Save(game)
+  t.eq(Core.Hash(Core.Load(data, length)), Core.Hash(game))
 end)
 
 suite:Case("drone damage amplifiers fitted to the owner make its drones hit harder", function(t)

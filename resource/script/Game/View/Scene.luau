@@ -427,13 +427,17 @@ local REVERSE = 2.6
 -- the top hit "a gimbal limit of some kind, and instantly snap[ped]",
 -- the world's up being taken for a sideways one on end).
 local LEVEL = 1.5
+-- How far a mech leans for a full push (up so much toward it), and how
+-- quickly it settles into a lean (mine).
+local MECH_LEAN, MECH_SETTLE = 0.8, 4
 local BANK, BANK_MOST = 1.6, 0.75
 local function about(v: vector, k: vector, angle: number): vector
   local c, s = math.cos(angle), math.sin(angle)
   return v * c + vector.cross(k, v) * s + k * (vector.dot(k, v) * (1 - c))
 end
-local function upright(scene: any, id: number, heading: vector, seconds: number): vector
+local function upright(scene: any, id: number, heading: vector, seconds: number, flat: boolean?, lean: vector?): vector
   local world = vector.create(0, 1, 0)
+  local unbanked = flat == true
   local level = world - heading * vector.dot(world, heading)
   local had: vector? = scene.ups[id]
   local was: vector? = scene.wasHeading[id]
@@ -454,7 +458,7 @@ local function upright(scene: any, id: number, heading: vector, seconds: number)
   if had and vector.magnitude(level) > 0.15 then
     -- (how fast it is coming round, about the world's up: + to its left)
     local target = vector.normalize(level)
-    if was and seconds > 1e-4 then
+    if was and seconds > 1e-4 and not unbanked then
       local flatWas = vector.create(was.x, 0, was.z)
       local flatNow = vector.create(heading.x, 0, heading.z)
       if vector.magnitude(flatWas) > 1e-3 and vector.magnitude(flatNow) > 1e-3 then
@@ -465,7 +469,13 @@ local function upright(scene: any, id: number, heading: vector, seconds: number)
         target = vector.normalize(about(target, heading, -bank))
       end
     end
-    local ease = 1 - math.exp(-LEVEL * seconds)
+    -- (a mech leans its top the way it is pushing itself: Game/View/Frame's
+    -- parts, the owner's "advanced movement", 2026-11-28)
+    if lean then
+      local side = lean - heading * vector.dot(lean, heading)
+      target = vector.normalize(target + side * MECH_LEAN)
+    end
+    local ease = 1 - math.exp(-(if lean then MECH_SETTLE else LEVEL) * seconds)
     up = vector.normalize(up + (target - up) * ease)
   end
   scene.ups[id] = up
@@ -1056,6 +1066,21 @@ local function doing(scene: Scene, game: Core.Game, ball: State.Ball, at: vector
         out.mode = "siege"
       end
     end
+  end
+  -- (a variable frame fighting as a mech: Game/View/Frame's parts swing to it)
+  local drone = state.drones[ball.id]
+  if drone and drone.stance == "mech" then
+    out.mode = "mech"
+    -- (its gun arm and head turned to what it fights, and its legs swung
+    -- back from the way it is pushing itself: in its hull's own axes)
+    local there: vector? = scene.screen[ball.target] or scene.screen[drone.target]
+    if there and vector.magnitude(there - at) > 1 then
+      local w = there - at
+      out.aim = vector.create(vector.dot(w, right), vector.dot(w, up), vector.dot(w, look))
+    end
+    local top = math.max(ball.maxVelocity, 1)
+    local p = vector.create(ball.tvx - ball.vx, ball.tvy - ball.vy, ball.tvz - ball.vz) / (top * 0.3)
+    out.push = vector.create(vector.dot(p, right), vector.dot(p, up), vector.dot(p, look))
   end
   local ship = state.ships[ball.id]
   if ship and out.mode == nil then
@@ -2534,6 +2559,16 @@ function Scene.Sync(scene: Scene, session: Session.Session)
         -- turns as fast as it answers its helm: half a turn in about
         -- the time it takes to align, a big hull slowly.
         local wanted = vector.create(vx / speed, vy / speed, vz / speed)
+        -- (a variable frame fighting as a mech faces what it fights, whichever
+        -- way it is going, and stands level: the owner's mech fighters, 2026-11-28)
+        local fighting = state.drones[id]
+        local mech = fighting ~= nil and fighting.stance == "mech"
+        if mech then
+          local there: vector? = scene.screen[ball.target]
+          if there and vector.magnitude(there - at) > 1 then
+            wanted = vector.normalize(there - at)
+          end
+        end
         local had: vector? = scene.headings[id]
         local heading: vector = had or wanted
         if had then
@@ -2558,7 +2593,17 @@ function Scene.Sync(scene: Scene, session: Session.Session)
         end
         scene.headings[id] = heading
         if designed[proxy] then
-          Object_SetAxes(proxy, heading, upright(scene, id, heading, turnedFor))
+          -- (a mech leans into its push: the way its wanted velocity lies from its own)
+          local push: vector? = nil
+          if mech then
+            local flying = state.balls[id]
+            local top = math.max(flying.maxVelocity, 1)
+            push = vector.create((flying.tvx - flying.vx) / top, (flying.tvy - flying.vy) / top, (flying.tvz - flying.vz) / top)
+            if vector.magnitude(push :: vector) > 1 then
+              push = vector.normalize(push :: vector)
+            end
+          end
+          Object_SetAxes(proxy, heading, upright(scene, id, heading, turnedFor, mech, push))
         else
           proxy:SetLook(heading)
         end
@@ -2704,6 +2749,45 @@ function Scene.Sync(scene: Scene, session: Session.Session)
         Effects.Thrust(fx, id * 16 + index, at + (right * engine.at.x + up * engine.at.y + look * engine.at.z) * unit, -look,
           engine.radius * unit, throttle, color, scene.time, if grid == 0 then nil else trail,
           if outline then { outline = outline, look = look, up = up, unit = unit, eye = scene.eyeAt } else nil)
+      end
+      -- (a variable frame's fire leaves by the thrusters on its parts, as
+      -- they now stand: astern as a fighter, downward as a mech; and a mech,
+      -- hanging about what it fights, leaves no trail. Game/View/Frame)
+      local moving = scene.movers[id]
+      if moving and moving.built == built then
+        local jet = 0
+        local mech = state.drones[id] ~= nil and state.drones[id].stance == "mech"
+        for _, piece in moving.pieces do
+          local nozzles = piece.mover.nozzles
+          if nozzles then
+            local object = piece.object
+            local pr, pu, pl, pp = object:GetRight(), object:GetUp(), object:GetLook(), object:GetPos()
+            for _, nozzle in nozzles do
+              jet += 1
+              local w = nozzle.way
+              local way = vector.normalize(pr * w.x + pu * w.y + pl * w.z)
+              local burn = throttle
+              if mech then
+                -- (a mech's thrusters swivel to push it the way it wants to
+                -- go, the fire away from that; with nothing to push for,
+                -- they hold it where it is, a low burn downward)
+                local top = math.max(ball.maxVelocity, 1)
+                local push = vector.create(ball.tvx - ball.vx, ball.tvy - ball.vy, ball.tvz - ball.vz) / top
+                local hard = math.clamp(vector.magnitude(push) / 0.3, 0, 1)
+                local down = -up
+                if hard > 0.05 then
+                  local mixed = down * (1 - hard) - vector.normalize(push) * hard
+                  way = if vector.magnitude(mixed) > 1e-3 then vector.normalize(mixed) else -vector.normalize(push)
+                else
+                  way = down
+                end
+                burn = 0.25 + 0.75 * hard
+              end
+              Effects.Thrust(fx, id * 16 + jet, pp + (pr * nozzle.at.x + pu * nozzle.at.y + pl * nozzle.at.z) * unit, way,
+                nozzle.radius * unit, burn, color, scene.time, if grid == 0 or mech then nil else trail)
+            end
+          end
+        end
       end
     end
   end
@@ -3170,6 +3254,11 @@ function Scene.UpdateCamera(scene: Scene, frameSeconds: number, input: boolean)
     scene.zoomTarget = director.zoom
   end
   local radius = focus:GetRadius()
+  -- (a hull whose model is not all of it, a variable frame's, is as big as it says: Game/View/Hull's Design 'radius')
+  local whole = designed[focus]
+  if whole and whole.inbuilt and whole.movers and #whole.movers > 0 then
+    radius = math.max(radius, whole.radius * focus:GetScale().x)
+  end
   local look = vector.create(
     math.sin(scene.pitch) * math.cos(scene.yaw), math.cos(scene.pitch), math.sin(scene.pitch) * math.sin(scene.yaw))
   -- (as near as it comes, in focus radii: a little outside the hull's own

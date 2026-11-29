@@ -211,6 +211,13 @@ function Traffic.Fitted(hull: string, weapon: string?, name: string): Pirates.Ki
   local bay: { { type: string, count: number } }? = nil
   if Ships.Carries(ship, "fighter") then
     bay = { { type = "drone.fighter", count = if class == "carrier" then 10 else 15 } }
+    -- (and a human people's, variable frames among them: the owner,
+    -- 2026-11-28, "all human factions", the pirates too)
+    local people = Factions.byId[ship.lineage]
+    if Ships.Carries(ship, "frame") and not (people and people.kind == "alien") then
+      bay = { { type = "drone.fighter", count = if class == "carrier" then 6 else 10 },
+        { type = "drone.frame", count = if class == "carrier" then 4 else 5 } }
+    end
     if Ships.Carries(ship, "bomber") then
       table.insert(bay :: { { type: string, count: number } }, { type = "drone.bomber", count = 6 })
     end

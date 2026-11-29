@@ -1012,6 +1012,20 @@ table.insert(types, {
   scanResolution = 450, lockRange = 60000, maxTargets = 1, cargo = 4000,
   restricted = true, rigs = 0, drones = 0,
 })
+-- A variable frame (Data/Drones): a fighter's hull with a launcher for
+-- its pack of swarm missiles, a little smaller, a little slower, and a
+-- little tougher. In its mech's stance (Tactical/Drones) it shows less
+-- of itself still. (Figures mine.)
+table.insert(types, {
+  id = "drone.hull.frame", name = "Variable Frame", class = "drone", lineage = "", basePrice = 7000000, volume = 200,
+  mass = 2800000, inertia = 1.8, maxVelocity = 650, warpSpeed = 5, radius = 12,
+  shield = 550, armor = 550, hull = 600, shieldRecharge = 400,
+  shieldResonance = SHIELD, armorResonance = ARMOR, hullResonance = HULL, signature = 40,
+  cpu = 120, powergrid = 120, highs = 2, mids = 0, lows = 0, turrets = 1, launchers = 1,
+  capacitor = 600, capacitorRecharge = 150,
+  scanResolution = 450, lockRange = 60000, maxTargets = 1, cargo = 4000,
+  restricted = true, rigs = 0, drones = 0,
+})
 -- The Drowned's Trident (the owner, 2026-11-19): a fighter carried on a
 -- hull's Fighter Pylon and launched from nothing else, with a fighter's
 -- gun and something more of a fighter's hull. (Its figures mine.)
@@ -1087,9 +1101,9 @@ Ships.PROBE_FITTING = PROBE_FITTING
 -- (the project owner's ladder: a carrier fighters, a supercarrier and
 -- an ultracapital fighters and bombers).
 Ships.CRAFT = {
-  carrier = { fighter = true },
-  supercarrier = { fighter = true, bomber = true },
-  ultracapital = { fighter = true },
+  carrier = { fighter = true, frame = true },
+  supercarrier = { fighter = true, bomber = true, frame = true },
+  ultracapital = { fighter = true, frame = true },
 } :: { [string]: { [string]: boolean } }
 -- And the ultracapitals that carry bombers: those whose hull bonuses say
 -- so (2026-11-24, the owner: "non-supercarriers fitting bombers (or

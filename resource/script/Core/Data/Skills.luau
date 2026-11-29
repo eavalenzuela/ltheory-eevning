@@ -172,6 +172,10 @@ local skills: { Skill } = {
   -- Company
   { id = "fighters", name = "Fighters", rank = 8, start = -1, requires = { { skill = "drones", level = 5 } },
     note = "Level 1 to launch fighters from a carrier, level 3 for bombers; and four more of either in hand a level." },
+  -- (the owner, 2026-11-28: "New skillbook to operate Mech Fighters",
+  -- called Variable Frames, after Fighters 3. What a level adds mine.)
+  { id = "variable.frames", name = "Variable Frames", rank = 6, start = -1, requires = { { skill = "fighters", level = 3 } },
+    note = "Level 1 to launch variable frames from a carrier: fighters that fight as mechs. Their guns and missiles do 4% more a level." },
   { id = "drones", name = "Drones", rank = 2, start = 0, requires = {},
     note = "One more drone out at once a level, as far as the hull controls. Level 4 for a tech 2 drone." },
   { id = "leadership", name = "Leadership", rank = 4, start = 1, requires = {},
@@ -319,7 +323,7 @@ Skills.GROUPS = {
   { id = "weapons", name = "Weapons", skills = { "weapon.upgrades", "medium.weapons", "large.weapons", "capital.weapons",
     "projectiles", "lasers", "hybrids", "rapid.firing", "precision.shooting", "sharpshooter", "deflection", "windage" } },
   { id = "missiles", name = "Missiles", skills = { "missiles", "missile.tracking", "salvo.drill", "long.burn", "proximity.fusing" } },
-  { id = "drones", name = "Drones", skills = { "drones", "fighters", "swarm.tactics" } },
+  { id = "drones", name = "Drones", skills = { "drones", "fighters", "variable.frames", "swarm.tactics" } },
   { id = "shields", name = "Shields", skills = { "shield.operation", "shield.management", "field.harmonics", "dispersal" } },
   { id = "armour", name = "Armour and Hull", skills = { "repair.systems", "hull.upgrades", "glancing.angles", "compartmentation",
     "remote.repair", "armor.mending", "hull.mending" } },

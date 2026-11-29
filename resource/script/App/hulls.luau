@@ -22,6 +22,8 @@
 --   A              its two sides alike, or not: any style can be had
 --                  with one side of the hull not the other's twin
 --                  (Hull.ASYM: what is kept says "+asym" after the style)
+--   (G steps through the small craft too, the variable frame last: O
+--                  changes it from a fighter to a mech and back)
 --   F              as a ship: a frigate's guns and engines on it, then a
 --                  destroyer's, a cruiser's, a battleship's, then each
 --                  class of the ladder above (attack battlecruiser,
@@ -119,6 +121,8 @@ local KEPT = "cache/hulls-kept.txt"
 -- sentry drone (Hull.Sentry), with its turrets and antennas.
 local CRAFTS = table.clone(Craft.ROLES)
 table.insert(CRAFTS, "sentry")
+-- (and a variable frame: O changes it from a fighter to a mech and back)
+table.insert(CRAFTS, "frame")
 
 -- A hull is broad if it is at least this much as wide as it is long.
 local BROAD = 1 / 3
@@ -292,7 +296,8 @@ return AppShell.Create(function(): Widget
     local role: string? = CRAFTS[craft]
     local as: Class? = if role then nil else CLASSES[class]
     local built: Hull.Built? = nil
-    local small: Hull.Built? = if role == "sentry" then Hull.Sentry(seed) elseif role then Hull.Craft(seed, role, PAINTS[paint]) else nil
+    local small: Hull.Built? = if role == "sentry" then Hull.Sentry(seed) elseif role == "frame" then Hull.Frame(seed)
+      elseif role then Hull.Craft(seed, role, PAINTS[paint]) else nil
     fitted = if role then `a small craft: {role}, {if small then #small.engines else 0} engines` else ""
     if as then
       local why: string
@@ -332,6 +337,10 @@ return AppShell.Create(function(): Widget
     local scale = RADIUS / math.max(math.max(box.x, box.y, box.z) / 2, 0.4 * vector.magnitude(box))
     -- (its middle in the middle, wherever its own origin is)
     local shift = (bound.lower + bound.upper) * (-0.5 * scale)
+    -- (a variable frame's model is only its core: it is as big as it says)
+    if role == "frame" and small then
+      scale, shift = RADIUS / small.radius, vector.create(0, 0, 0)
+    end
     local object = Object_Scenery({})
     Object_SetRenderable(object, model)
     object:SetScale(vector.create(scale, scale, scale))
@@ -364,7 +373,9 @@ return AppShell.Create(function(): Widget
       for _, points in { carrier.turrets, carrier.launchers } do
         for index, point in points do
           at += 1
-          local piece = Arms.Build(carrier.fit[at])
+          -- (nothing on a hardpoint whose weapon is built in: a variable frame's)
+          local carried = carrier.fit[at]
+          local piece = if carried then Arms.Build(carried) else nil
           for _, mount in point do
             if piece then
               local rest = mount.fore or vector.create(0, 0, 1)
@@ -861,7 +872,8 @@ return AppShell.Create(function(): Widget
       clock += dt
       local made = detailOf()
       Movers.Animate(pieces, placed, clock, dt, { warp = doing.warp, scan = doing.scan,
-        aim = if doing.ewar then eye else nil, mode = if doing.mode and made then made.mode else nil })
+        aim = if doing.ewar then eye else nil,
+        mode = if doing.mode and CRAFTS[craft] == "frame" then "mech" elseif doing.mode and made then made.mode else nil })
       local looked = focus or vector.create(0, 0, 0)
       camera:SetRelativePos(looked + eye)
       camera:SetRelativeLookAt(looked)

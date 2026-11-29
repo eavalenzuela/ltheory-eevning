@@ -2,6 +2,7 @@
 -- A ship's condition in space: hit points, capacitor, and the numbers a
 -- fight turns on, worked out from its hull and fit.
 
+local DroneKinds = require("@lt/Core/Data/Drones")
 local Attributes = require("@lt/Core/Attributes")
 local Constants = require("@lt/Core/Data/Constants")
 local Modules = require("@lt/Core/Data/Modules")
@@ -54,6 +55,11 @@ function Vitals.Stats(state: State.State, ship: State.Ship, vitals: State.Vitals
     for n, by in speeds do
       stats.maxVelocity *= 1 + (by - 1) * Attributes.Penalty(n - 1)
     end
+  end
+  -- (a variable frame fighting as a mech shows less of itself, and goes slower: Data/Drones' MECH)
+  if drone and drone.stance == "mech" then
+    stats.signature *= DroneKinds.MECH.signature
+    stats.maxVelocity *= DroneKinds.MECH.speed
   end
   local owner = if drone and drone.pylon then state.ships[drone.owner] else nil
   if owner then
