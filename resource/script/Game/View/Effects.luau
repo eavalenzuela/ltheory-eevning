@@ -149,6 +149,8 @@ Effects.looks = {
   ["blaster"] = { kind = "bolt", color = { 0.30, 1.0, 0.72 }, width = 11, length = 70, speed = 1900, burst = 1, gap = 0, blunt = 1 },
   ["railgun"] = { kind = "rail", color = { 0.55, 0.80, 1.0 }, width = 5, life = 0.55 },
   ["launcher"] = { kind = "missile", color = { 1.0, 0.62, 0.26 }, width = 7, length = 180 },
+  -- (a variable frame's pack throws a launcher's missiles: Data/Modules' "frame.pack")
+  ["frame.pack"] = { kind = "missile", color = { 1.0, 0.62, 0.26 }, width = 7, length = 180 },
   -- (a point defence turret's tracers: Effects.Tracers. Bright, long
   -- streaks: the owner, 2026-11-27, of the stream at the missiles, "the
   -- PDS rounds are barely visible, rather than looking like bright tracers")
@@ -292,6 +294,9 @@ local NOWHERE = vector.create(0, 0, 0)
 local ZIG_KICK_AT, ZIG_KICK = 0.05, 0.10
 local ZIG_REACH = 0.11
 local ZIG_HANG = 1.6
+-- A variable frame's pack's smoke: as thick as so many of a swarm's, and
+-- gone so long after (mine).
+local PACK_THICK, PACK_HANG = 7, 3
 local ZIG_GLOW = vector.create(1.0, 0.55, 0.2)
 local ZIG_SMOKE = vector.create(0.8, 0.8, 0.85)
 
@@ -482,7 +487,7 @@ end
 -- find it (Effects.Down, Effects.Tracers).
 function Effects.Fire(fx: Fx, type: string, from: number, to: number, fromRadius: number, toRadius: number,
   outcome: string, flight: number, struck: string, now: number, origin: number?,
-  volley: { n: number, path: string, delay: number, up: vector?, charge: string? }?, missile: number?)
+  volley: { n: number, path: string, delay: number, up: vector?, charge: string?, smoke: boolean? }?, missile: number?)
   local look, size = Effects.LookOf(type)
   if look == nil then
     return
@@ -560,8 +565,10 @@ function Effects.Fire(fx: Fx, type: string, from: number, to: number, fromRadius
       local angle = noise(seed + 9) * 2 * math.pi
       local aim = vector.create(math.cos(angle), noise(seed + 11) - 0.5, math.sin(angle)) * (toRadius * 0.4)
       local arc = volley.path == "arc"
+      -- (a variable frame's missiles leave thick smoke, as a vertical launch's does: Data/Modules' 'smoke')
+      local smoke = volley.smoke == true
       effect.path = { times = times, points = points, up = volley.up, cell = cell, aim = aim,
-        hang = if arc then ARC_HANG else ZIG_HANG, thick = if arc then ARC_THICK else 1 }
+        hang = if arc then ARC_HANG elseif smoke then PACK_HANG else ZIG_HANG, thick = if arc then ARC_THICK elseif smoke then PACK_THICK else 1 }
       effect.born += volley.delay
     end
     if look.kind == "beam" or look.kind == "rail" then

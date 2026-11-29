@@ -2899,7 +2899,7 @@ function Scene.Sync(scene: Scene, session: Session.Session)
           if event.look and state.ships[from.id] and (state.ships[from.id].owner == "starbase" or state.ships[from.id].stands ~= nil) then citadelGun(scene, state, from.id, event.look, event.mount)
           elseif event.leap == nil and scene.screen[-event.item] then -event.item else nil,
           if event.volley then { n = event.volley, path = event.path or "zig", delay = event.delay or 0,
-            up = if scene.proxies[from.id] then scene.proxies[from.id]:GetUp() else nil }
+            up = if scene.proxies[from.id] then scene.proxies[from.id]:GetUp() else nil, smoke = event.smoke == true }
           elseif event.path == "plasma" then { n = 1, path = "plasma", delay = 0, charge = if item then item.charge else nil }
           else nil, event.missile)
       end

@@ -957,8 +957,9 @@ suite:Case("every weapon takes ammunition of its own size and no other; larger r
   -- since 2026-11-18 a seventh form of turret, the Vail's Litany Beam; and since 2026-11-19 a third and a fourth
   -- form of launcher, the Vessari's Swarm Launcher and the Kethri's Vertical Launch Battery, and the Nimia's Plasma
   -- Torpedo Launcher, a fifth; and since 2026-11-20 the two rapid launchers; and since 2026-11-24 a heavy drone's and
-  -- a sentry drone's guns)
-  t.eq(weapons, 7 * 4 + 5 * 4 + 2 + 2 + 2 + 2, "seven forms of turret and five of launcher, in four sizes, and what a fighter, a bomber and a drone carry")
+  -- a sentry drone's guns; and since 2026-11-28 a variable frame's missile pack)
+  t.eq(weapons, 7 * 4 + 5 * 4 + 2 + 2 + 2 + 2 + 1,
+    "seven forms of turret and five of launcher, in four sizes, and what a fighter, a bomber, a frame and a drone carry")
   for _, form in { "laser.pulse", "laser.beam", "autocannon", "artillery", "blaster", "railgun" } do
     local small, medium, large = Modules.byId[form .. ".small"], Modules.byId[form .. ".medium"], Modules.byId[form .. ".large"]
     -- (and the fourth size, which only a siege dreadnought has the powergrid for)
@@ -1206,8 +1207,8 @@ suite:Case("every weapon, repairer, extender, plate, mining laser and probe laun
   -- those that do one thing or do not: Data/Modules' ONE_THING), and every rig (78).
   -- And the modules of the rest of the review (the rapid launchers, the burst jammer, the drone navigation computer and
   -- tracking enhancer, the ice upgrade, the scan array: 7) and its rigs (salvage and probing in three sizes: 6).
-  -- And since 2026-11-24 the heavy drone's and the sentry's guns (2).
-  t.eq(improved, 48 + 4 * 3 + 3 + 2 * 3 + 6 + 2 * 3 + 2 + 2 + 1 + 1 + 4 + 2 + 20 + 99 + 78 + 7 + 6 + 2)
+  -- And since 2026-11-24 the heavy drone's and the sentry's guns (2), and since 2026-11-28 a variable frame's pack (1).
+  t.eq(improved, 48 + 4 * 3 + 3 + 2 * 3 + 6 + 2 * 3 + 2 + 2 + 1 + 1 + 4 + 2 + 20 + 99 + 78 + 7 + 6 + 2 + 1)
   t.ok(Modules.Improved("cloak.device") == nil and Modules.Improved("rig.shield") ~= nil)
   t.eq({ Modules.SizeOf(Modules.byId["autocannon.medium.ii"]), Modules.SizeOf(Modules.byId["shield.extender.large"]),
     Modules.SizeOf(Modules.byId["miner.small"]) }, { 2, 3, 1 })

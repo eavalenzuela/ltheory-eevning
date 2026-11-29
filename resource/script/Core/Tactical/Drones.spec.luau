@@ -555,11 +555,11 @@ suite:Case("a variable frame takes Variable Frames to launch, carries a gun and 
   for _, item in Items.Fitted(state, frame.ship) do
     fitted[item.type] = true
   end
-  t.ok(fitted["fighter.cannon"] and fitted["launcher.swarm.small"], "a frame should carry a gun and a swarm launcher")
+  t.ok(fitted["fighter.cannon"] and fitted["frame.pack"], "a frame should carry a gun and its missile pack")
   -- (its pack loaded with as many volleys as it carries out, and none spare in its hold)
   local volleys, spare = 0, 0
   for _, item in Items.Fitted(state, frame.ship) do
-    volleys += if item.type == "launcher.swarm.small" then item.rounds else 0
+    volleys += if item.type == "frame.pack" then item.rounds else 0
   end
   for _, item in Items.In(state, frame.ship, "cargo") do
     spare += if item.type == "missile.light.kinetic" then item.quantity else 0

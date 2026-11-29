@@ -87,7 +87,7 @@ table.insert(Drones.list, { id = "drone.bomber", name = "Bomber", volume = 300, 
 -- fighters. (Its volume, price, gun and pack mine.)
 table.insert(Drones.list, { id = "drone.frame", name = "Variable Frame", volume = 200, basePrice = 7000000, hull = "drone.hull.frame",
   role = "combat", gun = "fighter.cannon", charge = "ammo.fusion.medium", level = 1, craft = "frame", skill = "variable.frames",
-  pack = "launcher.swarm.small", packCharge = "missile.light.kinetic", packRounds = 8 })
+  pack = "frame.pack", packCharge = "missile.light.kinetic", packRounds = 8 })
 
 -- How a variable frame fights as a mech (Tactical/Drones, Tactical/
 -- Vitals): it changes from a fighter within 'transform' m of what it is

@@ -190,6 +190,23 @@ function Debug.FrameState(): (number, number, number, number)
 end
 
 
+-- The volleys loaded in the first of the pilot's variable frames' packs
+-- (for timing a picture of one being fired); -1 with none out.
+function Debug.FrameVolleys(): number
+  local state = session.game.state
+  for _, id in state.droneIds do
+    local drone = state.drones[id]
+    if drone.owner == state.player.ship and drone.type == "drone.frame" and state.balls[id] then
+      for _, item in Items.Fitted(state, id) do
+        if item.type == "frame.pack" then
+          return item.rounds
+        end
+      end
+    end
+  end
+  return -1
+end
+
 -- Fly the pilot's ship a way (Space's "Goto"): x, y, z of a direction.
 function Debug.Head(x: number, y: number, z: number): boolean
   return Session.Do(session, { kind = "Goto", actor = 0, x = x, y = y, z = z })

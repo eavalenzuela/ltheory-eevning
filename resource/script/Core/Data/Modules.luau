@@ -97,6 +97,9 @@ export type Volley = {
   path: string,
   stretch: number?,
   closest: number?,
+  -- (its missiles leave thick smoke that spreads and fades: a variable
+  -- frame's pack, Game/View/Effects)
+  smoke: boolean?,
 }
 
 export type Repair = {
@@ -1393,6 +1396,33 @@ for size, short in { "launcher.rocket", "launcher.assault", "launcher.torpedo", 
       flight = (weapon.flight or 1) / SWARM_SPEED, blast = 0.5,
       volley = { count = ({ 6, 12, 18, 24 })[size], share = 0.9, speed = SWARM_SPEED, gap = 0.03, path = "zig" } },
     requires = needs("missiles", size), lineage = "vessari",
+  })
+end
+
+-- A variable frame's pack (Data/Drones): the small swarm launcher, its
+-- missiles flying at a fifth of the speed, for as much the longer, and
+-- leaving thick smoke (the owner, 2026-11-28: "slower flight and thicker
+-- smoke", for the mecha cartoons' barrages). Built into the frame, and
+-- nobody's to fit. (The figures mine.)
+do
+  local swarm: ModuleType? = nil
+  for _, module in modules do
+    if module.id == "launcher.swarm.small" then
+      swarm = module
+    end
+  end
+  local base = assert(swarm)
+  local weapon = assert(base.weapon)
+  local volley = assert(weapon.volley)
+  local PACK_SPEED = 0.2
+  table.insert(modules, {
+    id = "frame.pack", name = "Frame Missile Pack", short = "Pack", slot = "high", hardpoint = "launcher",
+    cpu = base.cpu, powergrid = base.powergrid, volume = base.volume, basePrice = base.basePrice, passive = {},
+    weapon = { family = "missile", duration = weapon.duration, capacitor = 0, damageMultiplier = weapon.damageMultiplier,
+      optimal = 0, falloff = 0, tracking = 0, clip = weapon.clip, reload = weapon.reload, size = weapon.size,
+      flight = (weapon.flight or 1) * volley.speed / PACK_SPEED, blast = weapon.blast,
+      volley = { count = volley.count, share = volley.share, speed = PACK_SPEED, gap = 0.05, path = "zig", smoke = true } },
+    internal = true, requires = { { skill = "variable.frames", level = 1 } },
   })
 end
 

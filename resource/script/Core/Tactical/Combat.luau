@@ -838,7 +838,7 @@ local function fireMissile(state: State.State, ball: State.Ball, item: State.Ite
     if volley then
       for n = 1, count do
         table.insert(events, { kind = "Shot", from = ball.id, item = item.id, to = target.id, family = "missile",
-          outcome = outcome, damage = 0, flight = flight, volley = n, path = volley.path, delay = (n - 1) * volley.gap,
+          outcome = outcome, damage = 0, flight = flight, volley = n, path = volley.path, delay = (n - 1) * volley.gap, smoke = volley.smoke,
           missile = ids[n] })
       end
       return
