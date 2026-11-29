@@ -51,7 +51,7 @@
 --   the search box (top right; click it, type, Return): a seed, to go
 --                  to it; or a hull's name, or part of one (owari,
 --                  cruiser.ouyou), to build it again as
---                  resource/hull/seeds.txt has it (or, a hull that is
+--                  its file in resource/hull/ships has it (or, a hull that is
 --                  no line of it, a navy hull, as the game builds it): its seed, size,
 --                  style and detail, as a ship of its class, painted if
 --                  its line says so. Return again goes to the next hull
@@ -61,10 +61,11 @@
 --                  drone's gun pod, then hulls
 --                  again; Left and Right step its seed, P its paint
 --   K              keep this one: its line goes in cache/hulls-kept.txt
---                  (for a hull found by name, as a line of seeds.txt)
+--                  (for a hull found by name, written to its file: its
+--                  seed, size, style, paint and detail as shown)
 --   T              place dishes, antennas, rings, drums, spars and vane fans
 --                  on the hull found by name, by
---                  mouse (Hull.Placed; resource/hull/parts/<its id>.json):
+--                  mouse (Hull.Placed; in its file, resource/hull/ships/<its id>.json):
 --                    Tab          the next kind of part to put down
 --                    left click   on the hull: put one down there, or pick
 --                                 up the one there; drag it over the hull
@@ -83,6 +84,9 @@
 --                  its outside, or a drum's length, bigger or smaller)
 --                    M            with a twin across the centre line, or not
 --                    Delete       taken off
+--                  (a hull with no parts file starts from the generator's
+--                  parts, so that saving keeps them: nothing is written
+--                  until Save)
 --                  and the buttons: Open (the file, as saved), Save, Bake
 --                  (the generator's dishes and antennas, to start from) and
 --                  Done. Each part is green where it keeps clear of the
@@ -368,7 +372,7 @@ return AppShell.Create(function(): Widget
     local was = listed
     -- (or placed parts of its own: the game draws it with those; or asked to be shown as the game builds it: Hulls.Game)
     local remodel = if was and role == nil then Hull.Remodelled(was.name)
-      or (if Hull.PartsOf(was.name) then `{Hull.PARTS}{was.name}.json` else nil) or (if gameView then "the game's build" else nil) else nil
+      or (if Hull.PartsOf(was.name) then `{Hull.SHIPS}{was.name}.json` else nil) or (if gameView then "the game's build" else nil) else nil
     if was and remodel then
       -- (in the paint the browser is showing, and a pirate's copy in theirs)
       Hull.lookAs = if ownLook then nil else PAINTS[paint]
@@ -592,24 +596,39 @@ return AppShell.Create(function(): Widget
     if as then
       line ..= `  {fitted}`
     end
-    -- (a hull of the list, as its line of resource/hull/seeds.txt would be now)
+    -- (a hull found by name: what is shown written to its file as its seed, Hull.SaveShip)
     local was = listed
-    if was then
-      local parts = { was.name, tostring(seed), tostring(size) }
-      if style ~= 1 or asym then
-        table.insert(parts, named())
-      end
-      -- (as it is shown: in its own people's paint, "painted"; in
-      -- another's, that paint by name; bare, neither)
+    if was and gameView then
+      note = `{was.name} is not drawn from a seed: its file says what it is drawn from ({Hull.SHIPS}{was.name}.json)`
+      return
+    elseif was then
+      -- (as it is shown: in its own people's paint, "painted"; in another's, that paint by name; bare, neither)
       local hull = Ships.byId[was.name]
       local own = if hull then hull.lineage else "civil"
-      if PAINTS[paint] ~= "bare" then
-        table.insert(parts, if PAINTS[paint] == own then "painted" else `paint:{PAINTS[paint]}`)
+      local detail: { string } = {}
+      for word in string.gmatch(words, "%S+") do
+        table.insert(detail, word)
       end
-      if words ~= "" then
-        table.insert(parts, words)
+      local Json = require("@lt/Tool/Mesh/Json")
+      local path, why = Hull.SaveShip(was.name, { from = "seed", seed = seed, size = size,
+        style = if style ~= 1 or asym then named() else false,
+        painted = if PAINTS[paint] ~= "bare" and PAINTS[paint] == own then true else false,
+        paint = if PAINTS[paint] ~= "bare" and PAINTS[paint] ~= own then PAINTS[paint] else false,
+        detail = if #detail > 0 then Json.Array(detail) else false })
+      if path then
+        Hull.Reload(was.name)
+        local fresh = Hull.SEEDED
+        for _, seededLine in fresh do
+          if seededLine.name == was.name then
+            listed = seededLine
+          end
+        end
+        key = ""
+        note = `kept {was.name}: seed {seed}, size {size}, {named()}{if words ~= "" then ", " .. words else ""}  (in {path})`
+      else
+        note = `could not keep {was.name}: {tostring(why)}`
       end
-      line = table.concat(parts, " ")
+      return
     end
     File_Write(KEPT, had .. line .. "\n")
     note = `kept: {line}  (in {KEPT})`
@@ -677,7 +696,7 @@ return AppShell.Create(function(): Widget
         end
       end
       key = ""
-      note = `{line.name} ({found} of {#fits} that fit '{text}'): as the game builds it (no line of {Hull.SEEDS})`
+      note = `{line.name} ({found} of {#fits} that fit '{text}'): as the game builds it (not drawn from a seed)`
       return
     end
     seed, size = line.seed, math.clamp(line.size, 1, #SIZES)
@@ -1023,8 +1042,24 @@ return AppShell.Create(function(): Widget
     end
     return out
   end
-  -- Begin placing on a hull: as the game builds it, less its dishes and
-  -- antennas, with those its file has (none, if it has none).
+  -- A hull's parts to place from: those its file has; or, with no file,
+  -- those the generator gives it (Hull.BakeParts, its engines left to the
+  -- generator), so that what is saved keeps what was there.
+  local function partsToPlace(name: string): { Hull.Placed }
+    local had = Hull.PartsOf(name)
+    if had then
+      return copyParts(had)
+    end
+    local baked: { Hull.Placed } = {}
+    for _, part in Hull.BakeParts(name) do
+      if part.kind ~= "engine" then
+        table.insert(baked, part)
+      end
+    end
+    return baked
+  end
+  -- Begin placing on a hull: as the game builds it, less its moving
+  -- parts, with those its file has or, with none, the generator's.
   startEditing = function(name: string)
     Hull.Forget(name)
     Hull.editing = true
@@ -1044,7 +1079,7 @@ return AppShell.Create(function(): Widget
     end
     local ship = Ships.byId[name]
     local surface = Clearance.SurfaceOf(base.meshes)
-    edit = { type = name, base = base, parts = copyParts(Hull.PartsOf(name)), chosen = nil, tool = 1, version = 1,
+    edit = { type = name, base = base, parts = partsToPlace(name), chosen = nil, tool = 1, version = 1,
       solid = Clearance.Hull(base.meshes), pick = Clearance.Picker({}, surface.corners), dirty = false, dragging = false, clear = {},
       why = {}, drawn = {}, discard = false, points = points, mode = if ship then Hull.MODES[ship.class] else nil, surface = surface }
     turning = false
@@ -1089,7 +1124,7 @@ return AppShell.Create(function(): Widget
     end
     if open then
       Hull.Forget(e.type)
-      e.parts, e.chosen, e.dirty = copyParts(Hull.PartsOf(e.type)), nil, false
+      e.parts, e.chosen, e.dirty = partsToPlace(e.type), nil, false
       e.version += 1
       note = `opened {e.type}'s parts: {#e.parts}`
     elseif save then
@@ -1539,7 +1574,7 @@ return AppShell.Create(function(): Widget
         if forced or filesLooked > 2 then
           filesLooked = 0
           local words: { string } = { listedNow.name }
-          for _, path in { `resource/model/hulls/{listedNow.name}.glb`, `{Hull.PARTS}{listedNow.name}.json` } do
+          for _, path in { `resource/model/hulls/{listedNow.name}.glb`, `{Hull.SHIPS}{listedNow.name}.json` } do
             local data = Host.ReadFile(path)
             if data then
               -- (its length and a sum of some of its bytes: enough to tell it has changed)

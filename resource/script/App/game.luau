@@ -3035,7 +3035,7 @@ end
 -- hardpoints. 'style' names one of the generator's styles (Hull.STYLES),
 -- its own if not said. It is drawn as the generator made it, in bare
 -- metal, unless 'painted' is true: then in the hull's own paint, as the
--- game's hulls are drawn. (resource/hull/seeds.txt does the same for good.)
+-- game's hulls are drawn. (resource/hull/ships does the same for good.)
 function Debug.HullSeed(type: string, seed: number, size: number, style: string?, painted: boolean?): (boolean, string)
   return Hull.Seed(type, seed, size, style, painted)
 end

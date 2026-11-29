@@ -1,0 +1,8 @@
+{
+  "detail": ["antennas:34", "greebles", "symmetric"],
+  "final": "Yes",
+  "from": "seed",
+  "hull": "destroyer.meseolo",
+  "seed": 43,
+  "size": 5
+}

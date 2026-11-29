@@ -2895,7 +2895,7 @@ end
 -- Surface detail on a grown hull (B1 on the roadmap; the project
 -- owner's answers of 2026-11-17): what is laid over the hull's own
 -- plates and changes nothing of its shape or its hardpoints, each kind
--- switched on hull by hull (resource/hull/seeds.txt; the hull browser,
+-- switched on hull by hull (resource/hull/ships; the hull browser,
 -- App/hulls). Antennas, which always stand straight out of the face
 -- they are on ("90 degrees from the face"); pipes and conduits along
 -- the faces; greebles (boxes, vents and fins); lights (running lights
@@ -4775,7 +4775,7 @@ local designs: { [string]: Design } = {
 
 -- Stand-ins. A hull of a class nobody has drawn (the project owner's
 -- ladder of 2026-11-12: the two battlecruisers and the capitals), which
--- no line of resource/hull/seeds.txt names either, is drawn by the
+-- no line of resource/hull/ships names either, is drawn by the
 -- generator from a seed that follows from its name: the first from
 -- there on with the room for its hardpoints. Nothing is meant by which
 -- seed that is: it stands in until the hull's own is picked. It is
@@ -5039,7 +5039,7 @@ end
 
 -- A design drawn for a hull there no longer is (a faction's ships
 -- reworked: the Talmar's, 2026-11-13, whose hulls are now the
--- generator's, by resource/hull/seeds.txt) is nobody's: the drawing
+-- generator's, by resource/hull/ships) is nobody's: the drawing
 -- of it is kept above, and is not a hull of the game.
 for id in designs do
   if Ships.byId[id] == nil then
@@ -5373,6 +5373,8 @@ end
     end
     remodelAsked[type] = nil
     Remodel.Forget(type)
+    -- (its file read again: its seed, and its design from it, as the file has them now)
+    ;(Hull :: any).Reseed(type)
     ;(Hull :: any).Forget(type)
   end
 
@@ -5535,52 +5537,119 @@ local function seeded(type: string, seed: number, size: number, style: string?, 
   return grownDesign(ship, hull, had, fit, painted, detail, coat), ""
 end
 
--- The hulls that are drawn by seed: resource/hull/seeds.txt, a hull's
--- type, a seed and a size to a line. (Read here, before the designs that
--- follow other designs are made: a pirate's copy and a tech 2 make are
--- of the hull as it is drawn.)
-Hull.SEEDS = "resource/hull/seeds.txt"
--- Every hull the list names, as its line has it (for the hull browser,
--- which can be asked for one by name and build it again).
+-- Every hull of the game has a file of its own (the owner, 2026-11-29:
+-- "per ship files only"), resource/hull/ships/<its id>.json: what it is
+-- drawn from ('from': "seed", "navy", "design", or "none" yet), and for
+-- a hull drawn by the old generator, its seed and its size (1 to 8: how
+-- many plates the generator grows, and from 4 up a broad deck under
+-- each) and, if wanted, its style ('style', the generator's own if not
+-- said: stout, broad, tall, spear, slab, soft, triangular, asymmetrical,
+-- triangular_v2, any of them with +asym after it, its two sides
+-- unalike), whether it is 'painted' as the game's own hulls are or in
+-- another's 'paint' (the hull browser's paints but bare), and its
+-- surface 'detail' (antennas, pipes, greebles, lights, rivets, and the
+-- moving parts dishes, rotors, vanes and fins, each with its own seed
+-- after it if wanted, antennas:13, and symmetric for fins all mirrored
+-- or on the centre line). Its moving parts placed by hand ('parts':
+-- Hull.Placed) and whether it is a final asset ('final', the owner's,
+-- for docs/ships.md) are in it too. A hull drawn from a seed is drawn so
+-- in place of any design for it here: the generator's own mesh in the
+-- generator's bare metal, or painted, at the size its class is; its
+-- engines let into the ends it has astern and its hardpoints put on by
+-- rule. The hull browser's K writes a hull's seed and its detail there.
+-- A hull's seed as its file has it (for the hull browser, which can be
+-- asked for one by name and build it again).
 export type SeedLine = { name: string, seed: number, size: number, style: string?, painted: boolean, coat: string?, detail: { string } }
 Hull.SEEDED = {} :: { SeedLine }
+Hull.SHIPS = "resource/hull/ships/"
 do
-  local ok, text = pcall(File_Read, Hull.SEEDS)
-  if ok and type(text) == "string" then
-    for line in string.gmatch(text, "[^\r\n]+") do
-      local name, seed, size, words = string.match(line, "^%s*([%a%d%._]+)%s+(%d+)%s+(%d+)%s*([%w%s_%+:]-)%s*$")
-      if name and string.sub(name, 1, 1) ~= "#" then
-        -- (after the size, in any order: a style, "painted" or another's
-        -- paint ("paint:vail"), and the kinds of surface detail it has
-        -- (Hull.DETAILS). A style's name may have a figure and a line in
-        -- it, and Hull.ASYM after it: triangular_v2+asym.)
-        local style: string? = nil
-        local painted = false
-        local coat: string? = nil
-        local kinds: { string } = {}
-        for word in string.gmatch(words or "", "[%w_%+:]+") do
-          if word == "painted" then
-            painted = true
-          elseif string.sub(word, 1, 6) == "paint:" then
-            coat = string.sub(word, 7)
-          elseif table.find(Hull.DETAILS, (string.match(word, "^(%a+)") or word)) or word == "symmetric" then
-            -- (a kind of detail, or "symmetric" for its fins: Hull.DetailOf)
-            table.insert(kinds, word)
-          else
-            style = word
-          end
-        end
-        table.insert(Hull.SEEDED, { name = name, seed = tonumber(seed) or 0, size = tonumber(size) or 0, style = style, painted = painted,
-          coat = coat, detail = kinds })
-        local design, why = seeded(name, tonumber(seed) or 0, tonumber(size) or 0, style, painted, Hull.DetailOf(kinds), coat)
-        if design then
-          designs[name] = design
-          pending[name] = nil
+  -- (each file as read: Hull.Ship)
+  local shipFiles: { [string]: any } = {}
+  function Hull.Ship(type: string): any
+    local had = shipFiles[type]
+    if had == nil then
+      had = false
+      local data = Host.ReadFile(`{Hull.SHIPS}{type}.json`)
+      if data then
+        local Json = require("@lt/Tool/Mesh/Json")
+        local ok, doc = pcall(Json.Decode, buffer.tostring(data))
+        if ok and typeof(doc) == "table" then
+          had = doc
         else
-          print(`{Hull.SEEDS}: {name} is not drawn from seed {seed} at size {size}: {why}`)
+          print(`{Hull.SHIPS}{type}.json could not be read: {tostring(doc)}`)
         end
       end
+      shipFiles[type] = had
     end
+    return if had then had else nil
+  end
+  -- Change a hull's file: 'changes' laid over what it has (a key set to
+  -- false is taken out), written back, and read again. Returns where, or
+  -- nil and why.
+  function Hull.SaveShip(type: string, changes: { [string]: any }): (string?, string?)
+    local Json = require("@lt/Tool/Mesh/Json")
+    local doc: { [string]: any } = table.clone(Hull.Ship(type) or { hull = type })
+    for key, value in changes do
+      doc[key] = if value == false then nil else value
+    end
+    local path = `{Hull.SHIPS}{type}.json`
+    Host.MakeDir(string.sub(Hull.SHIPS, 1, -2))
+    local text = Json.Encode(doc, true) .. "\n"
+    if not Host.WriteFile(path, text, #text) then
+      return nil, `{path} could not be written`
+    end
+    shipFiles[type] = nil
+    return path, nil
+  end
+
+  -- (a hull's seed, from its file: nil if it is not drawn from one)
+  local function seedLineOf(type: string): SeedLine?
+    local doc = Hull.Ship(type)
+    if doc == nil or doc.seed == nil then
+      return nil
+    end
+    local detail: { string } = {}
+    for _, word in doc.detail or {} do
+      table.insert(detail, word)
+    end
+    return { name = type, seed = tonumber(doc.seed) or 0, size = tonumber(doc.size) or 0, style = doc.style, painted = doc.painted == true,
+      coat = doc.paint, detail = detail }
+  end
+  -- (and its design from that, in place of any other: or why not)
+  local function seedDesign(line: SeedLine): boolean
+    local design, why = seeded(line.name, line.seed, line.size, line.style, line.painted, Hull.DetailOf(line.detail), line.coat)
+    if design then
+      designs[line.name] = design
+      pending[line.name] = nil
+      return true
+    end
+    print(`{Hull.SHIPS}{line.name}.json: not drawn from seed {line.seed} at size {line.size}: {why}`)
+    return false
+  end
+  for _, ship in Ships.list do
+    local line = seedLineOf(ship.id)
+    if line then
+      table.insert(Hull.SEEDED, line)
+      seedDesign(line)
+    end
+  end
+  -- A hull's seed read from its file again, and its design made from it
+  -- again (the hull browser, when the file has changed): true if it is
+  -- drawn from a seed now.
+  function Hull.Reseed(type: string): boolean
+    shipFiles[type] = nil
+    local line = seedLineOf(type)
+    for index, had in Hull.SEEDED do
+      if had.name == type then
+        table.remove(Hull.SEEDED, index)
+        break
+      end
+    end
+    if line then
+      table.insert(Hull.SEEDED, line)
+      return seedDesign(line)
+    end
+    return false
   end
 end
 
@@ -6248,8 +6317,8 @@ end
 
 -- ---------------------------------------------------------------------
 -- Dishes and antennas placed by hand (the owner, 2026-11-29: placed "via
--- mouse" in the hull browser, kept in a file a hull). A hull with a file
--- at resource/hull/parts/<its id>.json has the dishes, radars, lattices
+-- mouse" in the hull browser, kept in its file, Hull.Ship). A hull whose
+-- file lists parts ('parts') has the dishes, radars, lattices
 -- and antennas it lists, and none of the generator's; its other moving
 -- parts are the generator's still. Each part: its kind ("dish", "radar",
 -- "lattice", "antenna"), an antenna's design, where its foot stands and
@@ -6269,7 +6338,6 @@ do
   Hull.PLACEABLE = { dish = true, radar = true, lattice = true, antenna = true, ring = true, drum = true, spar = true, vane = true,
     collar = true }
     :: { [string]: boolean }
-  Hull.PARTS = "resource/hull/parts/"
   -- A look of Hull.looks to build hulls in, in place of their own (the
   -- hull browser's paints, for a hull drawn from a file), while set.
   Hull.lookAs = nil :: string?
@@ -6286,14 +6354,11 @@ do
   function Hull.PartsOf(type: string): { Placed }?
     local had: { Placed } | false | nil = partsRead[type]
     if had == nil then
-      local data = Host.ReadFile(`{Hull.PARTS}{type}.json`)
+      -- (in its file: Hull.Ship)
+      local doc = Hull.Ship(type)
       local found: { Placed } | false = false
-      if data then
-        local Json = require("@lt/Tool/Mesh/Json")
-        local ok, doc: any = pcall(Json.Decode, buffer.tostring(data))
-        if ok and typeof(doc) == "table" and typeof(doc.parts) == "table" then
-          found = doc.parts
-        end
+      if doc and typeof(doc.parts) == "table" then
+        found = doc.parts
       end
       -- (none of its own, and drawn from a Blender file that has them: the file's)
       if found == false then
@@ -6315,14 +6380,9 @@ do
   -- forgotten, to be built again with them. Returns where, or nil and why.
   function Hull.SaveParts(type: string, parts: { Placed }): (string?, string?)
     local Json = require("@lt/Tool/Mesh/Json")
-    local path = `{Hull.PARTS}{type}.json`
-    Host.MakeDir(string.sub(Hull.PARTS, 1, -2))
-    local text = Json.Encode({ hull = type, parts = Json.Array(parts) })
-    if not Host.WriteFile(path, text, #text) then
-      return nil, `{path} could not be written`
-    end
+    local path, why = Hull.SaveShip(type, { parts = Json.Array(parts) })
     Hull.Forget(type)
-    return path, nil
+    return path, why
   end
 
   -- Forget every built copy of a hull, and its placed parts as read.
@@ -6985,7 +7045,7 @@ end
 
 -- Draw a hull of the game's from a seed from now on (what is already in
 -- the scene stays as it is until it is made again; a pirate's copy and
--- a tech 2 make of it are not changed: resource/hull/seeds.txt, read
+-- a tech 2 make of it are not changed: resource/hull/ships, read
 -- when the game starts, does it for them too). False, and why, if there
 -- is no such hull or the seed has not the room for its hardpoints.
 function Hull.Seed(type: string, seed: number, size: number, style: string?, painted: boolean?, detail: Detail?): (boolean, string)

@@ -1,0 +1,95 @@
+{
+  "detail": ["antennas:68", "greebles:22"],
+  "final": "Yes",
+  "from": "seed",
+  "hull": "attackbattlecruiser.manazashi",
+  "parts": [
+    {
+      "at": [-0.114536568, 0.0848263009, -0.155725442],
+      "design": "segmented",
+      "fore": [-0.160206705, 0, -0.987083495],
+      "height": 0.00419174755,
+      "kind": "antenna",
+      "lean": 1.34836829,
+      "mirror": false,
+      "sections": 4,
+      "size": 0.157399539,
+      "up": [0, 1, 0]
+    },
+    {
+      "at": [0.0779845007, 0.0865850175, -0.226613308],
+      "design": "segmented",
+      "fore": [0.112967819, 0, -0.9935987],
+      "height": 0.00419174755,
+      "kind": "antenna",
+      "lean": 1.34836829,
+      "mirror": true,
+      "sections": 5,
+      "size": 0.124478284,
+      "up": [0, 1, 0]
+    },
+    {
+      "at": [-0.147265706, 0.0848263009, -0.382814509],
+      "design": "segmented",
+      "fore": [0, 0, -1],
+      "height": 0.00419174755,
+      "kind": "antenna",
+      "lean": 1.34836829,
+      "mirror": false,
+      "sections": 3,
+      "size": 0.110540584,
+      "up": [0, 1, 0]
+    },
+    {
+      "at": [-0.0427424608, 0.112252574, 0.171315218],
+      "design": "segmented",
+      "fore": [-0.0459853038, 0, -0.998942077],
+      "height": 0.00419174755,
+      "kind": "antenna",
+      "lean": 1.34836829,
+      "mirror": false,
+      "sections": 5,
+      "size": 0.0850279435,
+      "up": [0, 1, 0]
+    },
+    {
+      "at": [-0.139298106, -0.0848524197, -0.0842715538],
+      "design": "segmented",
+      "fore": [-0.167239308, 6.04645045e-09, -0.985916376],
+      "height": 0.00419174755,
+      "kind": "antenna",
+      "lean": 1.34836829,
+      "mirror": false,
+      "sections": 5,
+      "size": 0.130528349,
+      "up": [0.559856951, -0.823128998, -0.0949675813]
+    },
+    {
+      "at": [-0.0716878207, -0.0749266952, -0.219058255],
+      "design": "segmented",
+      "fore": [-0.119887784, 0, -0.99278748],
+      "height": 0.00419174755,
+      "kind": "antenna",
+      "lean": 1.34836829,
+      "mirror": false,
+      "sections": 5,
+      "size": 0.132174812,
+      "up": [0, -1, 0]
+    },
+    {
+      "at": [-0.102271318, -0.102084652, -0.260672688],
+      "design": "segmented",
+      "fore": [-0.0770401731, 0, -0.997028053],
+      "height": 0.00419174755,
+      "kind": "antenna",
+      "lean": 1.34836829,
+      "mirror": false,
+      "sections": 3,
+      "size": 0.130051784,
+      "up": [0, -0.99999994, 0]
+    }
+  ],
+  "seed": 99454,
+  "size": 6,
+  "style": "spear"
+}

@@ -1,0 +1,7 @@
+{
+  "from": "seed",
+  "hull": "battleship.teardrop",
+  "seed": 37900,
+  "size": 7,
+  "style": "slab"
+}

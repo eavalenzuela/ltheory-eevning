@@ -1,0 +1,9 @@
+{
+  "detail": ["antennas:21", "pipes:12", "greebles:16"],
+  "final": "Yes",
+  "from": "seed",
+  "hull": "cruiser.hoshizora",
+  "seed": 601,
+  "size": 5,
+  "style": "broad"
+}

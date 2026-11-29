@@ -180,7 +180,7 @@ Factions.list = {
     lockRange = 1.1, cargo = 1.15, price = 1, mids = -1, lows = 1, hardpoints = 0,
     hulls = {},
     -- (The project owner's list of the Vessari's ships, 2026-11-13, with
-    -- the seed each is drawn from in resource/hull/seeds.txt, and the
+    -- the seed each is drawn from in resource/hull/ships, and the
     -- three they added 2026-11-17: the Hoshizora, the Manazashi and the
     -- Raiden. They have no dreadnought, siege dreadnought or
     -- supercarrier, and no barge of their own. Their ultracapital is
@@ -223,7 +223,7 @@ Factions.list = {
     hulls = {},
     -- (The project owner's rework of the Talmar's ships, 2026-11-13:
     -- every hull of theirs, by name, with the seed each is drawn from in
-    -- resource/hull/seeds.txt; and the two they added 2026-11-17, the
+    -- resource/hull/ships; and the two they added 2026-11-17, the
     -- Nephelo and the Osso. They have no attack battlecruiser and no
     -- siege dreadnought.)
     line = {
@@ -268,7 +268,7 @@ Factions.list = {
     lockRange = 0.9, cargo = 1.25, price = 1, mids = 0, lows = 0, hardpoints = 0,
     hulls = {},
     -- (The project owner's list of the Orun's ships, 2026-11-13, with
-    -- the seed each is drawn from in resource/hull/seeds.txt. A tech 2
+    -- the seed each is drawn from in resource/hull/ships. A tech 2
     -- hull of theirs is grown from the seed of the hull it comes of, at
     -- another size (and the two they added 2026-11-17, the Guthook and
     -- the Excalibur, of one seed of their own, at two sizes). They have
@@ -316,7 +316,7 @@ Factions.list = {
     lockRange = 1.2, cargo = 1.0, price = 1, mids = -1, lows = 1, hardpoints = 0,
     hulls = {},
     -- (The project owner's list of the Kethri's ships, 2026-11-13, with
-    -- the seed each is drawn from in resource/hull/seeds.txt. It is a
+    -- the seed each is drawn from in resource/hull/ships. It is a
     -- short list, "mostly because of the ultracapital"; to which they
     -- added five, 2026-11-17: the Gauntlet, the Noxious, the Perfexis,
     -- the Deluge and the Pox. They have no attack battlecruiser, siege
@@ -375,7 +375,7 @@ Factions.list = {
   -- crew their ships as people do.
   -- Their ships are the owner's list of them (2026-11-15, the "Vail
   -- Ship Rework"): seventeen hulls by name, each a seed in the
-  -- generator's triangular styles (resource/hull/seeds.txt), some with
+  -- generator's triangular styles (resource/hull/ships), some with
   -- their sides unalike. The list takes the place of the hulls there
   -- were: five modelled from the owner's drawings (docs/concepts/vail,
   -- script/modelgen; the models are kept, and are no hull of the game
@@ -443,7 +443,7 @@ Factions.list = {
   -- fires plasma (weapons are nobody's own, by the owner's rule: this
   -- is what they carry, and what their hulls are shown with).
   -- Their ships are the owner's list of them, each a seed in the
-  -- generator's "soft" style (resource/hull/seeds.txt). The figures
+  -- generator's "soft" style (resource/hull/ships). The figures
   -- (how much armour and hull stands in for the shield they have not,
   -- how fast it mends, the slots) are first ones.
   -- Their mining capital (the Zzna) is taken for a plain capital
@@ -502,7 +502,7 @@ Factions.list = {
   -- (Tactical/Combat); and a wreck of theirs has the stuff of its hull
   -- in it ('wreck': Tactical/Aftermath).
   -- Their ships are the owner's list of them, each a seed in the
-  -- generator's asymmetrical styles (resource/hull/seeds.txt): the
+  -- generator's asymmetrical styles (resource/hull/ships): the
   -- lesser hull out on one side is the outrigger. Two are tech 2 hulls
   -- ("no builtin cloak. can fit jumpdrive"): the Rebirth, of the
   -- Casket, and the Resurrection, of the Cemetery; each has a jump

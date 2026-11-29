@@ -1,0 +1,7 @@
+{
+  "from": "seed",
+  "hull": "battleship.penance",
+  "seed": 95937,
+  "size": 8,
+  "style": "triangular_v2+asym"
+}

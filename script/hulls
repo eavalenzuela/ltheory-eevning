@@ -17,7 +17,7 @@
         (a sentry drone's gun pod); in the
         Talmar's paint if none is named
   script/hulls named HULL... [DETAIL...] [both]
-        hulls of resource/hull/seeds.txt by name (cruiser.ouyou), each
+        hulls drawn by seed (resource/hull/ships) by name (cruiser.ouyou), each
         built as its line has it; with DETAIL words, with that surface
         detail; with "both", each as its line has it and then with it;
         with a PAINT, in that paint; with "near", from closer

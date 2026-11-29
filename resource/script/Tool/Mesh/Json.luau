@@ -188,8 +188,16 @@ local function quoted(s: string): string
   end) .. '"'
 end
 
-function Json.Encode(value: any): string
+-- ('pretty': laid out a key or an item to a line, indented, for a person
+-- to read and a diff to show; an array of numbers or strings on one line.)
+function Json.Encode(value: any, pretty: boolean?): string
   local parts: { string } = {}
+  local depth = 0
+  local function newline()
+    if pretty then
+      table.insert(parts, "\n" .. string.rep("  ", depth))
+    end
+  end
   local function put(v: any)
     local kind = type(v)
     if v == nil then
@@ -208,12 +216,27 @@ function Json.Encode(value: any): string
       table.insert(parts, quoted(v))
     elseif kind == "table" then
       if v[1] ~= nil or Json.ARRAY[v] then
+        -- (on one line, where nothing in it is a table)
+        local flat = true
+        for _, item in ipairs(v) do
+          if type(item) == "table" then
+            flat = false
+          end
+        end
         table.insert(parts, "[")
+        depth += 1
         for index, item in ipairs(v) do
           if index > 1 then
-            table.insert(parts, ",")
+            table.insert(parts, if pretty and flat then ", " else ",")
+          end
+          if not flat then
+            newline()
           end
           put(item)
+        end
+        depth -= 1
+        if not flat and #v > 0 then
+          newline()
         end
         table.insert(parts, "]")
       else
@@ -223,13 +246,19 @@ function Json.Encode(value: any): string
         end
         table.sort(keys)
         table.insert(parts, "{")
+        depth += 1
         for index, key in keys do
           if index > 1 then
             table.insert(parts, ",")
           end
+          newline()
           table.insert(parts, quoted(key))
-          table.insert(parts, ":")
+          table.insert(parts, if pretty then ": " else ":")
           put(v[key])
+        end
+        depth -= 1
+        if #keys > 0 then
+          newline()
         end
         table.insert(parts, "}")
       end

@@ -4,9 +4,8 @@
 -- picture of it (docs/ships/<id>.jpg, taken by script/shiplist), its
 -- name, what kind of hull it is, its role (Data/ShipNotes), its bonuses
 -- (Data/HullBonuses), its faction, and whether its design is final: the
--- "Final asset" column is the owner's to fill in (2026-11-28), and what
--- is written there is carried over from the page as it is whenever the
--- page is made again. Run by script/shiplist.
+-- "Final asset" column is the owner's (2026-11-28), kept in each ship's
+-- file (resource/hull/ships/<id>.json, 'final'). Run by script/shiplist.
 --
 --   bin/ltcore Tool/shiplist page     the page, printed
 --   bin/ltcore Tool/shiplist ids      the hulls, one id a line
@@ -90,22 +89,18 @@ if mode == "ids" then
   return
 end
 
--- What the "Final asset" column says of each hull now, by its id (read
--- back from the page, so that what is written there is kept).
-local PAGE = "docs/ships.md"
+-- What the "Final asset" column says of each hull, by its id: its file's
+-- 'final' (resource/hull/ships/<its id>.json, the owner's, 2026-11-29: the
+-- column is kept in the ships' own files, and this page made from them).
+local SHIPS = "resource/hull/ships/"
+local Json = require("@lt/Tool/Mesh/Json")
 local final: { [string]: string } = {}
-local was = Host.ReadFile(PAGE)
-if was then
-  for line in string.gmatch(buffer.tostring(was), "[^\n]+") do
-    local id = string.match(line, "^| !%[[^%]]*%]%(ships/(.-)%.jpg%)")
-    if id then
-      local cells: { string } = {}
-      for one in string.gmatch(line, "|([^|]*)") do
-        table.insert(cells, one)
-      end
-      -- (the seventh cell, the last before the closing bar)
-      local said = cells[7] and string.match(cells[7], "^%s*(.-)%s*$") or ""
-      final[id] = said
+for _, hull in list() do
+  local data = Host.ReadFile(`{SHIPS}{hull.id}.json`)
+  if data then
+    local ok, doc: any = pcall(Json.Decode, buffer.tostring(data))
+    if ok and typeof(doc) == "table" and typeof(doc.final) == "string" then
+      final[hull.id] = doc.final
     end
   end
 end
@@ -116,8 +111,8 @@ local lines: { string } = {
   "Every hull a pilot can own: its picture, name, kind, role, bonuses and faction. Made from the game's own data by",
   "`script/shiplist` (the pictures by the viewer, in each faction's livery and the Cel V2 look); run it again after",
   "changing a hull, its description (`Core/Data/ShipNotes`) or its bonuses (`Core/Data/HullBonuses`). The **Final asset**",
-  "column is filled in by hand as a ship's design is made final (\"yes\", a date, a note): what is written there is kept when",
-  "the page is made again.",
+  "column is each ship's `final` in its file, `resource/hull/ships/<id>.json` (\"Yes\", a date, a note): set it there as a ship's",
+  "design is made final, and make the page again (`script/shiplist`).",
   "",
 }
 local current = "?"

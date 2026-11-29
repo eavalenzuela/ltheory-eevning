@@ -1,0 +1,8 @@
+{
+  "detail": ["fins:5", "symmetric"],
+  "final": "Yes",
+  "from": "seed",
+  "hull": "battleship.phaeto",
+  "seed": 4,
+  "size": 6
+}

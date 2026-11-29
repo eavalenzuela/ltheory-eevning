@@ -1,0 +1,8 @@
+{
+  "detail": ["antennas:55", "greebles:6", "symmetric"],
+  "final": "Yes",
+  "from": "seed",
+  "hull": "cruiser.paestro",
+  "seed": 2,
+  "size": 8
+}

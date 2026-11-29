@@ -1,0 +1,9 @@
+{
+  "detail": ["greebles:17", "dishes:64", "symmetric"],
+  "final": "Yes",
+  "from": "seed",
+  "hull": "supercarrier.nullo",
+  "seed": 97,
+  "size": 7,
+  "style": "old+asym"
+}

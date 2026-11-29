@@ -1,0 +1,33 @@
+{
+  "detail": ["antennas:13", "greebles:9"],
+  "final": "Yes",
+  "from": "seed",
+  "hull": "frigate.nephelo",
+  "paint": "vail",
+  "parts": [
+    {
+      "at": [0.0303823597, -0.0673171277, 0.579216087],
+      "design": "multi",
+      "fore": [0, 0, -1],
+      "height": 0.00555227815,
+      "kind": "antenna",
+      "lean": 0.974952459,
+      "mirror": true,
+      "size": 0.100552241,
+      "up": [1, 0, 0]
+    },
+    {
+      "at": [-0.153908536, 0.0431496166, -0.784716845],
+      "design": "multi",
+      "fore": [0, 0, -1],
+      "height": 0.00593093124,
+      "kind": "antenna",
+      "lean": 0.974952459,
+      "mirror": false,
+      "size": 0.237237249,
+      "up": [-0.523759425, 0.851866305, 0]
+    }
+  ],
+  "seed": 29,
+  "size": 6
+}

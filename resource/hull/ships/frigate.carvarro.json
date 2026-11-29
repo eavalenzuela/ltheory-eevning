@@ -1,0 +1,9 @@
+{
+  "detail": ["antennas:42", "greebles:9"],
+  "final": "Yes",
+  "from": "seed",
+  "hull": "frigate.carvarro",
+  "paint": "civil",
+  "seed": 29,
+  "size": 6
+}
