@@ -6,6 +6,11 @@ release" and the ones under it as "Before that": write a release's
 section before publishing it. A section is a line beginning `## ` and
 the lines beginning `- ` under it.
 
+## Dishes, antennas and rings that keep clear of the hull
+
+- A ship's dishes, radars, antennas, rings and spars now stand square to the hull where it curves, rather than half sunk into it on one side and hanging off it on the other.
+- They are placed only where they stay clear through everything they do: a dish turned every way it aims, an antenna from upright while scanning to folded flat in warp, a ring right round. They no longer turn through the hull or through one another.
+
 ## Craft in their carrier's colours, launched from its side
 
 - Drones, fighters, bombers and variable frames now wear the paint and design of the ship that launched them, or their builders' livery if it has none.

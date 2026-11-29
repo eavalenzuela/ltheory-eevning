@@ -1022,6 +1022,14 @@ Plates.SHEET_METRES = 6.7
 
 -- The model of what has been built, painted as 'look' says, and the
 -- corners of the box it fills.
+-- What each model finished here is made of (weakly: it goes with the
+-- model), for whoever asks where its surface is (Game/View/Clearance).
+local meshesOf: { [Model]: { Mesh } } = {}
+setmetatable(meshesOf :: any, { __mode = "k" })
+function Plates.MeshesOf(model: Model): { Mesh }?
+  return meshesOf[model]
+end
+
 function Plates.Finish(b: Builder, look: Look, sheets: number?, metres: number?): (Model, vector, vector, { Mesh })
   PlateMesh_AddPlateMesh(b.big, b.small, ZERO, vector.create(1, 1, 1))
   local bend = b.bend
@@ -1102,6 +1110,7 @@ function Plates.Finish(b: Builder, look: Look, sheets: number?, metres: number?)
       table.insert(surfaces, one)
     end
     local box = Renderable_GetBound(metal)
+    meshesOf[metal] = meshes
     return metal, box.lower, box.upper, meshes
   end
   for _, one in givens do
@@ -1211,6 +1220,7 @@ function Plates.Finish(b: Builder, look: Look, sheets: number?, metres: number?)
       end
     end
   end
+  meshesOf[model] = meshes
   return model, bound.lower, bound.upper, meshes
 end
 

@@ -3136,10 +3136,6 @@ local function movingParts(detail: Detail, out: { MoverSpec }, emit: (spec: Move
           local turns = p + n * h
           local twinned = face.twin and math.abs(p.x) > 1e-3
           if fits(p, n, s * 0.25, s * 0.25, h) and swept(p, n, h, s * 1.15) and apart(turns, s * 1.2, twinned) then
-            table.insert(heads, { at = turns, reach = s * 1.2 })
-            if twinned and p.x > 1e-3 then
-              table.insert(heads, { at = turns * v(-1, 1, 1), reach = s * 1.2 })
-            end
             local shape = ({ "dish", "radar", "lattice" })[rng:Int(3) + 1]
             local base: { Bit } = {
               { part = PATCH, center = v(0, s * 0.06, 0), half = v(s * 0.22, s * 0.06, s * 0.22), bevel = 0.3 },
@@ -3184,9 +3180,17 @@ local function movingParts(detail: Detail, out: { MoverSpec }, emit: (spec: Move
               end
               table.insert(head, { part = PATCH, center = focus, half = v(s * 0.06, s * 0.06, s * 0.07), bevel = 0.4 })
             end
-            emit({ kind = shape, at = p, up = n, fore = BOW, bits = base, head = head, headAt = h, pace = rng:Float(0.7, 1.3),
-              phase = rng:Float(0, 2 * math.pi) }, face)
-            break
+            local spec: MoverSpec = { kind = shape, at = p, up = n, fore = BOW, bits = base, head = head, headAt = h,
+              pace = rng:Float(0.7, 1.3), phase = rng:Float(0, 2 * math.pi) }
+            -- (turned every way it turns, none of it in the hull: else another place)
+            if ctx.sweeps(spec, face) then
+              table.insert(heads, { at = turns, reach = s * 1.2 })
+              if twinned and p.x > 1e-3 then
+                table.insert(heads, { at = turns * v(-1, 1, 1), reach = s * 1.2 })
+              end
+              emit(spec, face)
+              break
+            end
           end
         end
       end
@@ -3281,8 +3285,13 @@ local function movingParts(detail: Detail, out: { MoverSpec }, emit: (spec: Move
                 end
               end
             end
-            emit({ kind = shape, at = v(0, middle, z), up = UP, fore = BOW, bits = bits, rate = rate, pace = pace, phase = phase }, nil)
-            return true
+            -- (right round as it turns, none of it in the hull: else another place along it)
+            local spec: MoverSpec = { kind = shape, at = v(0, middle, z), up = UP, fore = BOW, bits = bits, rate = rate, pace = pace,
+              phase = phase }
+            if ctx.sweeps(spec, nil) then
+              emit(spec, nil)
+              return true
+            end
           end
         end
       elseif shape == "collar" then
@@ -3299,6 +3308,10 @@ local function movingParts(detail: Detail, out: { MoverSpec }, emit: (spec: Move
         end
         local spec: MoverSpec = { kind = "collar", at = v(e.at.x, e.at.y, e.at.z - 0.19), up = UP, fore = BOW, bits = bits,
           rate = rate * 4, pace = pace, phase = phase }
+        -- (an engine's collar that would turn through the hull: another shape)
+        if not ctx.sweeps(spec, { twin = e.both }) then
+          return false
+        end
         emit(spec, { twin = e.both })
         return true
       else
@@ -3319,8 +3332,12 @@ local function movingParts(detail: Detail, out: { MoverSpec }, emit: (spec: Move
                 { part = PATCH, center = v(reach, h, 0), half = v(thick * 3, thick * 2.2, thick * 2.2), bevel = 0.3 },
                 { part = PATCH, center = v(-reach, h, 0), half = v(thick * 3, thick * 2.2, thick * 2.2), bevel = 0.3 },
               }
-              emit({ kind = "spar", at = p, up = n, fore = BOW, bits = bits, rate = rate * 2, pace = pace, phase = phase }, face)
-              return true
+              -- (right round as it turns, none of it in the hull: else another place)
+              local spec: MoverSpec = { kind = "spar", at = p, up = n, fore = BOW, bits = bits, rate = rate * 2, pace = pace, phase = phase }
+              if ctx.sweeps(spec, face) then
+                emit(spec, face)
+                return true
+              end
             end
           end
         end
@@ -3660,18 +3677,239 @@ local function detailed(b: Builder, ship: Ship, detail: Detail, metres: number, 
     return good[#good]
   end
   -- Put a box in: with its twin on the other side, where its face has one.
+  -- (Each is kept, for the moving parts to keep clear of: 'added'.)
+  local added: { { center: vector, half: vector } } = {}
   local function put(face: Face, part: number, center: vector, half: vector, bevel: number?)
+    table.insert(added, { center = center, half = half })
     if face.twin and center.x > 1e-3 then
       twin(b, part, center, half, bevel)
+      table.insert(added, { center = center * v(-1, 1, 1), half = half })
     else
       mid(b, part, center, half, bevel)
     end
+  end
+  -- (in the hull, or in anything put on it)
+  local function solid(p: vector): boolean
+    if inside(p) then
+      return true
+    end
+    for _, box in added do
+      local d = p - box.center
+      if math.abs(d.x) < box.half.x and math.abs(d.y) < box.half.y and math.abs(d.z) < box.half.z then
+        return true
+      end
+    end
+    return false
+  end
+
+  -- Whether a moving part, through all it does (Movers.Sweep: a dish
+  -- turned every way, an antenna from upright to folded flat), keeps out
+  -- of the hull: none of what moves deeper in it than a sliver; and its
+  -- twin, where its face has one. (The owner, 2026-11-29: dishes and
+  -- antennas "clipped inside ship geometry, or hanging off the hull".
+  -- Asked of the plates as they are drawn, before the bend, as
+  -- everything else here is; Game/View/Clearance asks the finished hull.)
+  local deep = 0.008 * R
+  -- The room each part placed takes as it moves ('claimed'), and what a
+  -- part asked about would take, until it is placed ('pending').
+  -- (an antenna, which sweeps a thin quarter round as it folds, claims
+  -- the points it passes through, and so much about them: 'points', 'gap')
+  type Claim = { at: vector, radius: number, axis: vector?, half: number?, inner: number?, points: { vector }?, gap: number? }
+  local claimed: { Claim } = {}
+  local pending: { [MoverSpec]: { Claim } } = {}
+  local function clashes(one: Claim, other: Claim): boolean
+    local function ball(band: Claim, b2: Claim): boolean
+      local axis = band.axis :: vector
+      local d = b2.at - band.at
+      local along = vector.dot(d, axis)
+      local radial = vector.magnitude(d - axis * along)
+      return math.abs(along) < (band.half or 0) + b2.radius and radial + b2.radius > (band.inner or 0) and radial - b2.radius < band.radius
+    end
+    -- (points against points: any two nearer than the gap; points against a
+    -- ball or a band: any of them in it)
+    local function within(points: { vector }, gap: number, shape: Claim): boolean
+      for _, p in points do
+        if shape.axis then
+          if ball(shape, { at = p, radius = gap }) then
+            return true
+          end
+        elseif vector.magnitude(p - shape.at) < shape.radius + gap then
+          return true
+        end
+      end
+      return false
+    end
+    local ones, others = one.points, other.points
+    if ones and others then
+      local gap = math.max(one.gap or 0, other.gap or 0)
+      if vector.magnitude(one.at - other.at) > one.radius + other.radius + gap then
+        return false
+      end
+      for _, p in ones do
+        for _, q in others do
+          if vector.magnitude(p - q) < gap then
+            return true
+          end
+        end
+      end
+      return false
+    elseif ones then
+      return within(ones, one.gap or 0, other)
+    elseif others then
+      return within(others, other.gap or 0, one)
+    end
+    if one.axis and other.axis then
+      -- (two bands round the hull: apart along it, or one wholly inside the other)
+      local along = math.abs(vector.dot(other.at - one.at, one.axis :: vector))
+      return along < (one.half or 0) + (other.half or 0) and not (one.radius < (other.inner or 0) or other.radius < (one.inner or 0))
+    elseif one.axis then
+      return ball(one, other)
+    elseif other.axis then
+      return ball(other, one)
+    end
+    return vector.magnitude(one.at - other.at) < one.radius + other.radius
+  end
+  local function pointsOf(bits: { Bit }): { vector }
+    local out: { vector } = {}
+    for _, bit in bits do
+      local profile, path, lead = bit.revolve, bit.tube, bit.lead
+      if lead then
+        for index, point in lead do
+          table.insert(out, point)
+          table.insert(out, (bit.trail :: { vector })[index])
+        end
+      elseif path then
+        local radii = bit.radii :: { number }
+        for index, point in path do
+          local r = radii[index]
+          for _, way in { v(r, 0, 0), v(-r, 0, 0), v(0, 0, r), v(0, 0, -r) } do
+            table.insert(out, point + way)
+          end
+        end
+      elseif profile then
+        for _, point in profile do
+          for k = 0, 7 do
+            local a = k / 8 * 2 * math.pi
+            table.insert(out, v(point.x * math.cos(a), point.x * math.sin(a), point.y))
+          end
+        end
+      else
+        local c, h, t = bit.center, bit.half, bit.turn
+        for _, corner in { v(0, 0, 0), v(1, 1, 1), v(1, 1, -1), v(1, -1, 1), v(1, -1, -1), v(-1, 1, 1), v(-1, 1, -1),
+          v(-1, -1, 1), v(-1, -1, -1) } do
+          local q = h * corner
+          if t then
+            -- (turned as Plates turns a box: about z, then x, then y)
+            if t.z ~= 0 then
+              local cz, sz = math.cos(t.z), math.sin(t.z)
+              q = v(cz * q.x - sz * q.y, sz * q.x + cz * q.y, q.z)
+            end
+            if t.y ~= 0 then
+              local cy, sy = math.cos(t.y), math.sin(t.y)
+              q = v(q.x, cy * q.y - sy * q.z, sy * q.y + cy * q.z)
+            end
+            if t.x ~= 0 then
+              local cx, sx = math.cos(t.x), math.sin(t.x)
+              q = v(cx * q.x + sx * q.z, q.y, -sx * q.x + cx * q.z)
+            end
+          end
+          table.insert(out, c + q)
+        end
+      end
+    end
+    return out
+  end
+  local function sweeps(spec: MoverSpec, face: Face?): boolean
+    local heads: { { vector } }? = nil
+    if spec.heads then
+      heads = {}
+      for _, bits in spec.heads :: { { Bit } } do
+        table.insert(heads :: { { vector } }, pointsOf(bits))
+      end
+    end
+    local sections: { { model: { vector }, length: number } }? = nil
+    if spec.sections then
+      sections = {}
+      for _, section in spec.sections :: { { bits: { Bit }, length: number } } do
+        table.insert(sections :: { { model: { vector }, length: number } }, { model = pointsOf(section.bits), length = section.length })
+      end
+    end
+    local mirrors: { vector } = if face and face.twin and spec.at.x > 1e-3 then { v(1, 1, 1), v(-1, 1, 1) } else { v(1, 1, 1) }
+    local claims: { Claim } = {}
+    for _, m in mirrors do
+      local moving: { vector } = {}
+      local part: any = { kind = spec.kind, at = spec.at * m, up = spec.up * m, fore = spec.fore * m, headAt = spec.headAt, lean = spec.lean,
+        curl = spec.curl, design = spec.design, open = spec.open, out = if spec.out then spec.out * m else nil,
+        model = pointsOf(spec.bits), head = if spec.head then pointsOf(spec.head) else nil, heads = heads, sections = sections }
+      -- (Movers asks Hull for its types: so it is asked for here, when both are loaded)
+      local Movers = require("@lt/Game/View/Movers") :: any
+      for _, pose in Movers.Sweep(part) :: { any } do
+        if not pose.foot then
+          local up, look = pose.up, pose.look
+          -- (a mirrored part's own x runs the other way)
+          local right = vector.cross(up, look) * m.x
+          local long = pose.long or 1
+          for _, q in pose.model :: { vector } do
+            local at = pose.at + right * q.x + up * (q.y * long) + look * q.z
+            if solid(at) and solid(at + part.up * deep) then
+              return false
+            end
+            table.insert(moving, at)
+          end
+        end
+      end
+      -- (the room it takes, kept clear of every other part's: a ring
+      -- round the hull as a band of it, anything else as a ball about
+      -- where it turns)
+      local claim: Claim
+      if spec.kind == "ring" or spec.kind == "drum" or spec.kind == "collar" then
+        local axis = part.fore
+        local half, inner, outer = 0, math.huge, 0
+        for _, at in moving do
+          local d = at - part.at
+          local along = vector.dot(d, axis)
+          local radial = vector.magnitude(d - axis * along)
+          half, inner, outer = math.max(half, math.abs(along)), math.min(inner, radial), math.max(outer, radial)
+        end
+        claim = { at = part.at, axis = axis, radius = outer, half = half, inner = inner }
+      else
+        local middle = part.at + part.up * (spec.headAt or 0)
+        local radius = 0
+        for _, at in moving do
+          radius = math.max(radius, vector.magnitude(at - middle))
+        end
+        claim = { at = middle, radius = radius }
+        if spec.kind == "antenna" then
+          claim.points, claim.gap = moving, 0.006 * R
+        end
+      end
+      for _, other in claimed do
+        if clashes(claim, other) then
+          return false
+        end
+      end
+      -- (and its own twin's, across the centre line)
+      for _, other in claims do
+        if clashes(claim, other) then
+          return false
+        end
+      end
+      table.insert(claims, claim)
+    end
+    pending[spec] = claims
+    return true
   end
 
   -- (a moving part, and its twin where its face has one)
   local function emit(spec: MoverSpec, face: Face?)
     local list = out :: { MoverSpec }
     table.insert(list, spec)
+    -- (the room it takes, as it was asked: Clearance's sweeps)
+    local claims: { Claim } = pending[spec] or {}
+    for _, claim in claims do
+      table.insert(claimed, claim)
+    end
+    pending[spec] = nil
     if face and face.twin and spec.at.x > 1e-3 then
       local m = v(-1, 1, 1)
       local other = table.clone(spec)
@@ -3802,8 +4040,13 @@ local function detailed(b: Builder, ship: Ship, detail: Detail, metres: number, 
               end
               spec.head = mast
             end
-            emit(spec, face)
-            break
+            -- (from upright to folded flat, none of it in the hull: else another place)
+            if sweeps(spec, face) then
+              emit(spec, face)
+              break
+            elseif design == "whip" then
+              whips -= if face.twin and p.x > 1e-3 then 2 else 1
+            end
           end
         end
       end
@@ -4009,7 +4252,7 @@ local function detailed(b: Builder, ship: Ship, detail: Detail, metres: number, 
     movingParts(detail, out, emit, {
       rngOf = diceOf, pick = pick, spot = spot, fits = fits, inside = inside, clearOf = clearOf, aftOn = aftOn,
       boxes = boxes, u = u, more = more, metres = metres, EPS = EPS, ends = ship.ends, clear = ship.clear, reach = ship.reach,
-      faces = faces,
+      faces = faces, sweeps = sweeps,
     })
   end
 
@@ -5532,11 +5775,40 @@ local function moversOf(specs: { MoverSpec }, look: Look, bend: ((p: vector) -> 
     local q = p * GROWN
     return (if bend then bend(q) else q) * scale
   end
+  -- A part's ways turned as the hull is bent where it stands (as a
+  -- hardpoint's are: bentBy): it stands square to its face as the face
+  -- is, not as it was before the bend. (The owner, 2026-11-29: parts
+  -- "clipped inside ship geometry, or hanging off the hull": on a bent
+  -- hull one side of a foot was in the hull and the other off it.)
+  local function turned(at: vector, up: vector, fore: vector): (vector, vector)
+    if bend == nil then
+      return up, fore
+    end
+    local small = 0.002
+    local p = at * GROWN
+    local from = if math.abs(p.x) < small then p + v(small, 0, 0) else p
+    local function along(way: vector): vector
+      local flip = way.x * from.x < 0
+      local moved = (bend(from + (if flip then -way else way) * small) - bend(from)) / small
+      return if flip then -moved else moved
+    end
+    local one = vector.normalize(vector.cross(up, if math.abs(up.z) < 0.9 then v(0, 0, 1) else v(1, 0, 0)))
+    local other = vector.cross(up, one)
+    local tilted = vector.normalize(vector.cross(along(one), along(other)))
+    if vector.dot(tilted, up) < 0 then
+      tilted = -tilted
+    end
+    local ahead = along(fore)
+    ahead -= tilted * vector.dot(ahead, tilted)
+    ahead = if vector.magnitude(ahead) > 1e-6 then vector.normalize(ahead) else fore
+    return tilted, ahead
+  end
   local out: { Mover } = {}
   for index, spec in specs do
+    local up, fore = turned(spec.at, spec.up, spec.fore)
     table.insert(out, {
       kind = spec.kind, model = make(spec.bits, index * 7.31), head = if spec.head then make(spec.head, index * 7.31 + 1) else nil,
-      glow = if spec.glow then make(spec.glow, index * 7.31 + 2) else nil, at = place(spec.at), up = spec.up, fore = spec.fore,
+      glow = if spec.glow then make(spec.glow, index * 7.31 + 2) else nil, at = place(spec.at), up = up, fore = fore,
       headAt = if spec.headAt then spec.headAt * GROWN * scale else nil, lean = spec.lean, rate = spec.rate, open = spec.open,
       mode = spec.mode, pace = spec.pace, phase = spec.phase, out = spec.out, design = spec.design, curl = spec.curl,
       toAt = if spec.toAt then place(spec.toAt) else nil, toFore = spec.toFore, toUp = spec.toUp, late = spec.late,

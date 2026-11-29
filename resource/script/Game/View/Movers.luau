@@ -457,6 +457,101 @@ function Movers.Animate(pieces: { Piece }, place: Place, time: number, dt: numbe
   end
 end
 
+-- Every way a moving part is posed through all it does (Animate's
+-- motions, end to end, and steps between): for asking whether any of it
+-- ever meets its hull, or hangs off it (Game/View/Clearance). Each pose
+-- is a model, where it stands and which way it looks, in the hull
+-- model's own units, and whether it is a part's foot (fixed on the hull)
+-- or what moves on it. A telescope, drawn into the hull by its nature,
+-- and a frame's limbs, are not swept.
+-- (Its models may be anything a mover-like table holds in their places:
+-- Game/View/Hull asks it of a part's points before the part is made.)
+export type Pose = { model: any, at: vector, look: vector, up: vector, long: number?, foot: boolean }
+function Movers.Sweep(m: Hull.Mover): { Pose }
+  local out: { Pose } = {}
+  local n, d = m.up, m.fore
+  local kind = m.kind
+  local function put(model: any, at: vector, look: vector, up: vector, foot: boolean, long: number?)
+    if model then
+      table.insert(out, { model = model, at = at, look = look, up = up, foot = foot, long = long })
+    end
+  end
+  local function leaning(lean: number): (vector, vector)
+    return d * math.cos(lean) - n * math.sin(lean), n * math.cos(lean) + d * math.sin(lean)
+  end
+  if kind == "antenna" then
+    put(m.model, m.at, d, n, true)
+    local hinge = m.at + n * (m.headAt or 0)
+    local rest = m.lean or 0
+    local heads, sections = m.heads, m.sections
+    if heads then
+      -- (its curl and its lean together, scanning to rest to warp)
+      local stops = { { 0, 0 }, { (m.curl or 0) / 2, rest / 2 }, { m.curl or 0, rest },
+        { ((m.curl or 0) + 1) / 2, (rest + math.pi / 2 * 0.85) / 2 }, { 1, math.pi / 2 * 0.85 } }
+      for _, stop in stops do
+        local step = math.clamp(math.floor(stop[1] * (#heads - 1) + 0.5) + 1, 1, #heads)
+        local look, up = leaning(stop[2])
+        put(heads[step], hinge, look, up, false)
+      end
+    elseif sections then
+      for _, stop in { { EXTEND.scan, 0 }, { EXTEND.rest, rest / 2 }, { EXTEND.rest, rest }, { EXTEND.warp, math.pi / 2 * 0.97 },
+        { EXTEND.scan, rest } } do
+        local look, up = leaning(stop[2])
+        local at = sectionsAt(sections, stop[1])
+        for index, section in sections do
+          put(section.model, hinge + up * at[index], look, up, false)
+        end
+      end
+    else
+      for _, stop in { { 0, 1.5 }, { rest / 2, 1.5 }, { rest, 1 }, { (rest + math.pi / 2 * 0.97) / 2, 1 }, { math.pi / 2 * 0.97, 1 } } do
+        local look, up = leaning(stop[1])
+        put(m.head, hinge, look, up, false, stop[2])
+      end
+    end
+  elseif kind == "dish" or kind == "lattice" or kind == "radar" then
+    put(m.model, m.at, d, n, true)
+    local side = vector.cross(n, d)
+    local tilts: { number } = if kind == "radar" then { 0 } else { -0.25, 0, 0.45, 0.9, 1.4 }
+    for step = 0, 11 do
+      local yaw = step / 12 * 2 * math.pi
+      local facing = d * math.cos(yaw) + side * math.sin(yaw)
+      for _, tilt in tilts do
+        put(m.head, m.at + n * (m.headAt or 0), facing * math.cos(tilt) + n * math.sin(tilt), n * math.cos(tilt) - facing * math.sin(tilt), false)
+      end
+    end
+  elseif kind == "fin" then
+    put(m.model, m.at, d, n, true)
+    local rest = m.lean or 0
+    local leans: { number } = if m.design == "stabiliser" then { rest } else { rest, (rest + math.pi / 2 * 0.96) / 2, math.pi / 2 * 0.96 }
+    for _, lean in leans do
+      local look, up = leaning(lean)
+      put(m.head, m.at + n * (m.headAt or 0), look, up, false)
+    end
+  elseif kind == "vane" then
+    local outboard = m.out or vector.create(if m.at.x >= 0 then 1 else -1, 0, 0)
+    local pivot = m.at + outboard * (m.headAt or 0)
+    for _, t in { 0, 0.5, 1 } do
+      local swing = t * (m.open or 1)
+      local look = d * math.cos(swing) + outboard * math.sin(swing)
+      if m.head then
+        put(m.model, m.at, d, n, true)
+        put(m.head, pivot, look, n, false)
+      else
+        put(m.model, pivot, look, n, false)
+      end
+    end
+  elseif kind == "ring" or kind == "drum" or kind == "collar" then
+    for step = 0, 7 do
+      put(m.model, m.at, d, about(n, d, step / 8 * 2 * math.pi), false)
+    end
+  elseif kind == "spar" then
+    for step = 0, 7 do
+      put(m.model, m.at, about(d, n, step / 8 * 2 * math.pi), n, false)
+    end
+  end
+  return out
+end
+
 -- A hull's moving parts at rest, for a still picture of it (the fitting
 -- and information windows): each model, and where it stands and which
 -- way it looks, in the hull model's own units and axes.
