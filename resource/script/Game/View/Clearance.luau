@@ -219,24 +219,306 @@ function Clearance.Clashes(movers: { Hull.Mover }, gap: number): { { number } }
   return out
 end
 
+-- A hull's faces, for asking about its surface: each face's three corners
+-- and its paint (the paint of its first corner), and the way it looks,
+-- out of the hull. Built from finished meshes (the engine's faces go round
+-- the other way from a file's: 'wound' says which, 1 a file's, -1 the
+-- engine's), or from what Game/View/Remodel read.
+export type Surface = { corners: { vector }, paints: { number }, looks: { vector }, size: number? }
+function Clearance.SurfaceOf(meshes: { Mesh }): Surface
+  local surface: Surface = { corners = {}, paints = {}, looks = {} }
+  for _, mesh in meshes do
+    local vertices, indices = mesh.vertices, mesh.indices
+    for at = 0, indices:Size() - 3, 3 do
+      local a, b, c = vertices:Get(indices:Get(at)), vertices:Get(indices:Get(at + 1)), vertices:Get(indices:Get(at + 2))
+      table.insert(surface.corners, a.p)
+      table.insert(surface.corners, b.p)
+      table.insert(surface.corners, c.p)
+      table.insert(surface.paints, math.floor(a.v))
+      -- (the engine's faces go round clockwise seen from outside)
+      local n = vector.cross(c.p - a.p, b.p - a.p)
+      table.insert(surface.looks, if vector.magnitude(n) > 0 then vector.normalize(n) else n)
+    end
+  end
+  return surface
+end
+function Clearance.SurfaceRead(parts: { { points: { number }, faces: { number }, tags: { number } } }): Surface
+  local surface: Surface = { corners = {}, paints = {}, looks = {} }
+  for _, part in parts do
+    local p, f = part.points, part.faces
+    for at = 1, #f, 3 do
+      local corners: { vector } = {}
+      for k = 0, 2 do
+        local i = f[at + k]
+        table.insert(corners, vector.create(p[3 * i - 2], p[3 * i - 1], p[3 * i]))
+      end
+      for _, q in corners do
+        table.insert(surface.corners, q)
+      end
+      table.insert(surface.paints, math.floor(part.tags[f[at]]))
+      local n = vector.cross(corners[2] - corners[1], corners[3] - corners[1])
+      table.insert(surface.looks, if vector.magnitude(n) > 0 then vector.normalize(n) else n)
+    end
+  end
+  return surface
+end
+
+export type Mouth = { at: vector, radius: number, outline: { { p: vector, u: number, v: number } } }
+
+-- The flat of the surface about a face (by its number: the first of its
+-- corners is corners[3 * face - 2]): every face joined to it, edge to
+-- edge, that lies in its plane and looks its way.
+-- (points a hair apart are one point: a hull's plates meet with seams a
+-- hair wide, and their faces are of one flat across them; 'hair' is how
+-- far that is, a thousandth of the surface's size)
+local hair = 1e-4
+local function keyOf(p: vector): string
+  return `{math.floor(p.x / hair + 0.5)} {math.floor(p.y / hair + 0.5)} {math.floor(p.z / hair + 0.5)}`
+end
+local function measured(surface: Surface): number
+  local size = surface.size
+  if size == nil then
+    local lo, hi = vector.create(math.huge, math.huge, math.huge), vector.create(-math.huge, -math.huge, -math.huge)
+    for _, p in surface.corners do
+      lo, hi = vector.min(lo, p), vector.max(hi, p)
+    end
+    size = math.max(vector.magnitude(hi - lo), 1e-9)
+    surface.size = size
+  end
+  return size :: number
+end
+-- ('bent': how far from flat it may be, a share of the surface's size: a
+-- bent hull's faces are not quite flat; and the way its faces look may
+-- turn so far across it. A hair, if not said. 'samePaint': only faces of
+-- the paint of the first.)
+function Clearance.Flat(surface: Surface, face: number, among: { [number]: boolean }?, bent: number?, samePaint: boolean?): { number }
+  hair = measured(surface) * 1e-3
+  local flat = if bent then measured(surface) * bent else hair
+  local corners, looks = surface.corners, surface.looks
+  local n = looks[face]
+  -- (faces by the points they have, among those that look its way near enough)
+  local byPoint: { [string]: { number } } = {}
+  for f = 1, #looks do
+    if (among == nil or among[f]) and vector.dot(looks[f], n) > (if bent then 0.9 else 0.985)
+      and (not samePaint or surface.paints[f] == surface.paints[face]) then
+      for k = 0, 2 do
+        local key = keyOf(corners[3 * f - 2 + k])
+        byPoint[key] = byPoint[key] or {}
+        table.insert(byPoint[key], f)
+      end
+    end
+  end
+  -- (out from it, face to face: each next one in the plane of the one it
+  -- is reached from, and looking its way, so that a gently bent flat is
+  -- one; points a hair apart either side of a cell's edge are one)
+  local seen: { [number]: boolean } = { [face] = true }
+  local out = { face }
+  local at = 1
+  while at <= #out and #out < 20000 do
+    local f = out[at]
+    at += 1
+    local nf, cf = looks[f], corners[3 * f - 2]
+    for k = 0, 2 do
+      local p = corners[3 * f - 2 + k]
+      local cx, cy, cz = math.floor(p.x / hair + 0.5), math.floor(p.y / hair + 0.5), math.floor(p.z / hair + 0.5)
+      for dx = -1, 1 do
+        for dy = -1, 1 do
+          for dz = -1, 1 do
+            local near: { number } = byPoint[`{cx + dx} {cy + dy} {cz + dz}`] or {}
+            for _, other in near do
+              if not seen[other] and vector.dot(looks[other], nf) > (if bent then 0.985 else 0.999)
+                and math.abs(vector.dot(corners[3 * other - 2] - cf, nf)) < flat then
+                seen[other] = true
+                table.insert(out, other)
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  return out
+end
+
+-- An engine's mouth across a flat: its outline (the edge of the flat,
+-- gone round, drawn in toward its middle by 'inset'), where its middle
+-- is, a hair out from it, and how big it is (Game/View/Hull's Exhaust).
+function Clearance.Mouth(surface: Surface, faces: { number }, inset: number?): Mouth?
+  local corners = surface.corners
+  if #faces == 0 then
+    return nil
+  end
+  -- (its middle, by area)
+  local middle = vector.create(0, 0, 0)
+  local area = 0
+  for _, f in faces do
+    local a, b, c = corners[3 * f - 2], corners[3 * f - 1], corners[3 * f]
+    local w = vector.magnitude(vector.cross(b - a, c - a)) / 2
+    middle += (a + b + c) / 3 * w
+    area += w
+  end
+  if area <= 0 then
+    return nil
+  end
+  middle /= area
+  -- (its ways across and up, laid flat on it)
+  local look = vector.create(0, 0, 0)
+  for _, f in faces do
+    look += surface.looks[f]
+  end
+  look = vector.normalize(look)
+  local across = vector.create(1, 0, 0) - look * look.x
+  across = if vector.magnitude(across) > 1e-4 then vector.normalize(across) else vector.create(0, 1, 0)
+  local up = vector.normalize(vector.cross(look, across))
+  -- Its outline: round the outside of all its points, as they lie on it
+  -- (an engine's opening is round or a rounded box: what is round the
+  -- outside of it is it).
+  type Flat2 = { x: number, y: number }
+  local flats: { Flat2 } = {}
+  for _, f in faces do
+    for k = 0, 2 do
+      local q = corners[3 * f - 3 + k + 1] - middle
+      table.insert(flats, { x = vector.dot(q, across), y = vector.dot(q, up) })
+    end
+  end
+  table.sort(flats, function(a: Flat2, b: Flat2): boolean
+    return if a.x ~= b.x then a.x < b.x else a.y < b.y
+  end)
+  local function turn(o: Flat2, a: Flat2, b: Flat2): number
+    return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+  end
+  local hull: { Flat2 } = {}
+  for _, p in flats do
+    while #hull >= 2 and turn(hull[#hull - 1], hull[#hull], p) <= 0 do
+      table.remove(hull)
+    end
+    table.insert(hull, p)
+  end
+  local lower = #hull + 1
+  for index = #flats - 1, 1, -1 do
+    local p = flats[index]
+    while #hull >= lower and turn(hull[#hull - 1], hull[#hull], p) <= 0 do
+      table.remove(hull)
+    end
+    table.insert(hull, p)
+  end
+  table.remove(hull)
+  if #hull < 3 then
+    return nil
+  end
+  local keep = 1 - (inset or 0.15)
+  local lowA, highA, lowU, highU = math.huge, -math.huge, math.huge, -math.huge
+  for _, p in hull do
+    lowA, highA = math.min(lowA, p.x * keep), math.max(highA, p.x * keep)
+    lowU, highU = math.min(lowU, p.y * keep), math.max(highU, p.y * keep)
+  end
+  local outline: { { p: vector, u: number, v: number } } = {}
+  for _, p in hull do
+    local x, y = p.x * keep, p.y * keep
+    table.insert(outline, { p = across * x + up * y, u = (x - lowA) / math.max(highA - lowA, 1e-9),
+      v = (y - lowU) / math.max(highU - lowU, 1e-9) })
+  end
+  -- (a hair out from the face, as the generator's are)
+  local out = look * (0.004 * math.max(highA - lowA, highU - lowU))
+  return { at = middle + out, radius = math.min(highA - lowA, highU - lowU) / 2 * 1.25, outline = outline }
+end
+
+-- Engines for a hull that has none said: the flats at its stern that look
+-- aft and are open behind, those painted to burn first and then the
+-- broadest, 'count' of them, none on another. (Game/View/Hull, for a hull
+-- drawn from a file with no engine's mouth in it.)
+function Clearance.Engines(surface: Surface, count: number): { Mouth }
+  local corners, looks, paints = surface.corners, surface.looks, surface.paints
+  local low, high = math.huge, -math.huge
+  for _, p in corners do
+    low, high = math.min(low, p.z), math.max(high, p.z)
+  end
+  local aft: { [number]: boolean } = {}
+  local list: { number } = {}
+  for f = 1, #looks do
+    local c = (corners[3 * f - 2] + corners[3 * f - 1] + corners[3 * f]) / 3
+    if looks[f].z < -0.95 and c.z < low + (high - low) * 0.5 then
+      aft[f] = true
+      table.insert(list, f)
+    end
+  end
+  -- (each flat from its face that looks most nearly aft: not from a bevel at its edge)
+  table.sort(list, function(a: number, b: number): boolean
+    return looks[a].z < looks[b].z
+  end)
+  -- (open behind: nothing of the hull aft of its middle)
+  local pick = Clearance.Picker({}, corners)
+  type Found = { mouth: Mouth, score: number, area: number }
+  local found: { Found } = {}
+  local done: { [number]: boolean } = {}
+  for _, f in list do
+    if not done[f] then
+      local flat = Clearance.Flat(surface, f, aft, 0.004, true)
+      local area, burning = 0, 0
+      for _, g in flat do
+        done[g] = true
+        local a, b, c = corners[3 * g - 2], corners[3 * g - 1], corners[3 * g]
+        local w = vector.magnitude(vector.cross(b - a, c - a)) / 2
+        area += w
+        if paints[g] == 3 or paints[g] == 5 then
+          burning += w
+        end
+      end
+      local mouth = Clearance.Mouth(surface, flat, 0.15)
+      if mouth and area > 0 then
+        -- (nothing of the hull close behind it: within a few of its own widths)
+        local behind = pick(mouth.at + vector.create(0, 0, -1e-3 * (high - low)), vector.create(0, 0, -1))
+        if behind == nil or behind > mouth.radius * 4 then
+          table.insert(found, { mouth = mouth, area = area, score = area + (if burning > area * 0.5 then 1e6 else 0) })
+        end
+      end
+    end
+  end
+  table.sort(found, function(a: Found, b: Found): boolean
+    return a.score > b.score
+  end)
+  local out: { Mouth } = {}
+  for _, one in found do
+    if #out >= count then
+      break
+    end
+    local free = true
+    for _, other in out do
+      if vector.magnitude(other.at - one.mouth.at) < (other.radius + one.mouth.radius) * 0.8 then
+        free = false
+      end
+    end
+    -- (nothing much smaller than the biggest: a step's edge is not an engine)
+    if free and one.mouth.radius > 0 and (#out == 0 or one.area > found[1].area * 0.08) then
+      table.insert(out, one.mouth)
+    end
+  end
+  return out
+end
+
 -- Where a line from 'origin' along 'way' first meets a finished hull:
 -- how far along it (in lengths of 'way'), the point and the way the face
 -- there looks (out toward where the line came from); nil if it misses.
 -- (The hull browser's placing, Hull.Placed: what the mouse is on.) The
 -- faces are sorted into a grid once, and the line walks through it.
-export type Picker = (origin: vector, way: vector) -> (number?, vector, vector)
-function Clearance.Picker(meshes: { Mesh }): Picker
-  local corners: { vector } = {}
+-- (Or of faces already gathered, three corners each: 'given'. The face
+-- met is the fourth answer, numbered as Clearance.Surface numbers them.)
+export type Picker = (origin: vector, way: vector) -> (number?, vector, vector, number)
+function Clearance.Picker(meshes: { Mesh }, given: { vector }?): Picker
+  local corners: { vector } = given or {}
   local lower, upper = vector.create(math.huge, math.huge, math.huge), vector.create(-math.huge, -math.huge, -math.huge)
-  for _, mesh in meshes do
-    local vertices, indices = mesh.vertices, mesh.indices
-    for at = 0, indices:Size() - 3, 3 do
-      for k = 0, 2 do
-        local p = vertices:Get(indices:Get(at + k)).p
-        table.insert(corners, p)
-        lower, upper = vector.min(lower, p), vector.max(upper, p)
+  if given == nil then
+    for _, mesh in meshes do
+      local vertices, indices = mesh.vertices, mesh.indices
+      for at = 0, indices:Size() - 3, 3 do
+        for k = 0, 2 do
+          table.insert(corners, vertices:Get(indices:Get(at + k)).p)
+        end
       end
     end
+  end
+  for _, p in corners do
+    lower, upper = vector.min(lower, p), vector.max(upper, p)
   end
   local N = 24
   local size = vector.max(upper - lower, vector.create(1e-6, 1e-6, 1e-6))
@@ -286,7 +568,7 @@ function Clearance.Picker(meshes: { Mesh }): Picker
     local t = vector.dot(e2, q) * inv
     return if t > 0 then t else nil
   end
-  return function(origin: vector, way: vector): (number?, vector, vector)
+  return function(origin: vector, way: vector): (number?, vector, vector, number)
     -- (into the grid's box first)
     local t0, t1 = 0, math.huge
     for _, axis in { "x", "y", "z" } do
@@ -294,7 +576,7 @@ function Clearance.Picker(meshes: { Mesh }): Picker
       local lo, hi = (lower :: any)[axis] :: number, (upper :: any)[axis] :: number
       if math.abs(d) < 1e-12 then
         if o < lo or o > hi then
-          return nil, origin, way
+          return nil, origin, way, 0
         end
       else
         local a, b = (lo - o) / d, (hi - o) / d
@@ -305,7 +587,7 @@ function Clearance.Picker(meshes: { Mesh }): Picker
       end
     end
     if t0 > t1 then
-      return nil, origin, way
+      return nil, origin, way, 0
     end
     -- (then cell by cell along the line, the nearest face met in each)
     local start = origin + way * t0
@@ -355,14 +637,14 @@ function Clearance.Picker(meshes: { Mesh }): Picker
       end
     end
     if best == nil then
-      return nil, origin, way
+      return nil, origin, way, 0
     end
     local a, b, c = corners[bestFace], corners[bestFace + 1], corners[bestFace + 2]
     local n = vector.normalize(vector.cross(b - a, c - a))
     if vector.dot(n, way) > 0 then
       n = -n
     end
-    return best, origin + way * (best :: number), n
+    return best, origin + way * (best :: number), n, (bestFace + 2) // 3
   end
 end
 

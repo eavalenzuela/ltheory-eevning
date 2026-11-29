@@ -108,7 +108,7 @@ export type Read = {
 }
 
 export type Placed = { kind: string, design: string?, at: { number }, up: { number }, fore: { number }, size: number, height: number,
-  lean: number?, lamp: string?, sections: number?, mirror: boolean?, rate: number? }
+  lean: number?, lamp: string?, sections: number?, mirror: boolean?, rate: number?, outline: { { number } }? }
 
 -- (the file's way round from the hull's, and back: half a turn about the
 -- back, which mirrors nothing)
@@ -252,6 +252,10 @@ function Remodel.Write(type: string, hull: Hull, path: string): (boolean, string
   local radius = hull.radius or 1
   local placed: { Placed } = hull.parts or {}
   for index, part in placed do
+    -- (an engine placed by hand is written as the hull's engines are, its mouth)
+    if part.kind == "engine" then
+      continue
+    end
     local up = vector.normalize(vector.create(part.up[1], part.up[2], part.up[3]))
     local fore = facing({ at = vector.create(0, 0, 0), up = up, fore = vector.create(part.fore[1], part.fore[2], part.fore[3]) })
     local side = vector.cross(up, fore)

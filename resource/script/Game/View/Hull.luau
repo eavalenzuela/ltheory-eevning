@@ -2424,7 +2424,9 @@ end
 -- is always the same ship, and the rule of hardpoints is kept: a pair
 -- of mounts on opposite sides, each wholly on the hull.)
 
-type Box = { center: vector, size: vector, part: number }
+-- ('single': one side's only, its other side not its twin: an
+-- asymmetrical hull's, Hull.ASYM)
+type Box = { center: vector, size: vector, part: number, single: boolean? }
 -- Where an engine goes: the middle of a face that looks aft, half its
 -- width and height, and whether there is one on the other side too.
 type End = { at: vector, wide: number, high: number, both: boolean }
@@ -2440,7 +2442,7 @@ type Ship = { growth: Growth, ends: { End }, turrets: { Hardpoint }, launchers: 
 local function boxesOf(g: Growth): { Box }
   local out: { Box } = {}
   for _, plate in g.plates do
-    table.insert(out, { center = plate.center, size = plate.size, part = plate.part })
+    table.insert(out, { center = plate.center, size = plate.size, part = plate.part, single = plate.single })
     if plate.center.x ~= 0 and not plate.single then
       table.insert(out, { center = plate.center * v(-1, 1, 1), size = plate.size * 0.99, part = plate.part })
     end
@@ -2468,8 +2470,12 @@ local function endsOf(boxes: { Box }, most: number): { End }
   end
   local found: { End } = {}
   local aft: { End } = {}
+  -- (a plate on one side only, of a hull whose sides are unalike, is
+  -- looked at on whichever side it is, and its engine has no twin: the
+  -- owner, 2026-11-29, of an engine "pod" floating on its own in space,
+  -- the twin of one on the other side, where that side had no hull)
   for _, box in boxes do
-    if box.center.x >= 0 and box.size.x >= 0.18 and box.size.y >= 0.12 then
+    if (box.center.x >= 0 or box.single) and box.size.x >= 0.18 and box.size.y >= 0.12 then
       local z = box.center.z - box.size.z
       local all = true
       for _, way in { { 0, 0 }, { 0.6, 0 }, { -0.6, 0 }, { 0, 0.6 }, { 0, -0.6 } } do
@@ -2480,9 +2486,9 @@ local function endsOf(boxes: { Box }, most: number): { End }
       end
       if all then
         -- (a plate that reaches over the centre line is one with its twin)
-        local across = box.center.x < 0.6 * box.size.x
+        local across = not box.single and box.center.x < 0.6 * box.size.x
         local place: End = if across then { at = v(0, box.center.y, z), wide = box.center.x + box.size.x, high = box.size.y, both = false }
-          else { at = v(box.center.x, box.center.y, z), wide = box.size.x, high = box.size.y, both = true }
+          else { at = v(box.center.x, box.center.y, z), wide = box.size.x, high = box.size.y, both = not box.single }
         table.insert(found, place)
         if z <= stern + (bow - stern) / 3 then
           table.insert(aft, place)
@@ -5040,7 +5046,201 @@ do
   local Remodel = require("@lt/Game/View/Remodel")
   local Shape = require("@lt/Tool/Mesh/Shape")
 
-  -- A hull's design drawn from its file (Game/View/Remodel: written out by
+  -- Hardpoints found on a hull read from a file that says none (the
+-- owner, 2026-11-29: "the hull builder ingest the model, that way it can
+-- place hard points ... as normal"): as the generator's are (shipOf), a
+-- place on its back with one on its belly, or one on its starboard side
+-- with its twin to port, each where the whole foot of the biggest thing
+-- it carries has hull under it, each as far from those taken before as
+-- can be, the first nearest the bow. 'radius' is how far its middle is
+-- from its ends, in its units; 'metres', how many metres that is.
+-- Nothing, and why, if there is not the room.
+local function mountsOn(read: any, turrets: number, launchers: number, fit: { string }, radius: number, metres: number)
+  : ({ Hardpoint }?, { Hardpoint }?, string)
+  local wanted = turrets + launchers
+  if wanted == 0 then
+    return {}, {}, ""
+  end
+  local size, least = 1, math.huge
+  for _, kind in fit do
+    size = math.max(size, Arms.SizeOf(kind))
+    least = math.min(least, Arms.SizeOf(kind))
+  end
+  local unit = 1.1 * Arms.SIZE[size] * radius / metres
+  local reach, gap = Arms.REACH * unit, Arms.GAP * unit / 1.1 * Arms.SIZE[math.min(size, least)] / Arms.SIZE[size]
+  -- (what is inside the hull: through the faces above a point, by the way each looks)
+  local upright = Shape.Cast(read.solid)
+  local function inside(p: vector): boolean
+    local heights, ups = upright.Cross(p.x, p.z)
+    local winding = 0
+    for index, height in heights do
+      if height > p.y then
+        winding += if ups[index] then 1 else -1
+      end
+    end
+    return winding ~= 0
+  end
+  -- (and the same turned on its side, its starboard as its back: x and y swapped)
+  local turned: { Shape.Part } = {}
+  for _, part in read.solid do
+    local p = part.points
+    local q: { number } = table.create(#p)
+    for at = 1, #p, 3 do
+      q[at], q[at + 1], q[at + 2] = p[at + 1], p[at], p[at + 2]
+    end
+    -- (a mirror, so its faces are turned back)
+    local f = part.faces
+    local g: { number } = table.create(#f)
+    for at = 1, #f, 3 do
+      g[at], g[at + 1], g[at + 2] = f[at], f[at + 2], f[at + 1]
+    end
+    table.insert(turned, { name = part.name, material = part.material, points = q, faces = g })
+  end
+  local sideways = Shape.Cast(turned)
+  -- Whether a foot at 'at' standing 'up' has hull under the whole of it (Plates.Rests).
+  local function rests(at: vector, up: vector): boolean
+    local level = v(0, 0, 1) - up * up.z
+    level = if vector.magnitude(level) > 1e-4 then vector.normalize(level) else vector.normalize(vector.cross(up, v(1, 0, 0)))
+    local side = vector.cross(up, level)
+    local places: { vector } = { at }
+    for step = 0, 7 do
+      local way = level * math.cos(step * math.pi / 4) + side * math.sin(step * math.pi / 4)
+      table.insert(places, at + way * reach)
+      table.insert(places, at + way * (reach / 2))
+    end
+    for _, place in places do
+      local held = false
+      for _, share in { 0.06, 0.36, 0.68, 1.0 } do
+        if inside(place - up * (share * gap)) then
+          held = true
+          break
+        end
+      end
+      if not held then
+        return false
+      end
+    end
+    return true
+  end
+  -- The places a foot can stand, on a face looking 'out' (up, down or to starboard).
+  local lower, upper = v(math.huge, math.huge, math.huge), v(-math.huge, -math.huge, -math.huge)
+  for _, part in read.solid do
+    local p = part.points
+    for at = 1, #p, 3 do
+      local q = v(p[at], p[at + 1], p[at + 2])
+      lower, upper = vector.min(lower, q), vector.max(upper, q)
+    end
+  end
+  local step = 1.2 * reach
+  type Stand = { at: vector, up: vector }
+  local function stands(face: string): { Stand }
+    local out: { Stand } = {}
+    local caster = if face == "starboard" then sideways else upright
+    -- (across: x for the back and belly, y for the side; along: z)
+    local a0, a1 = if face == "starboard" then lower.y else lower.x, if face == "starboard" then upper.y else upper.x
+    for a = math.ceil(a0 / step) * step, a1, step do
+      for z = math.ceil(lower.z / step) * step, upper.z, step do
+        local height, nx, ny, nz
+        if face == "down" then
+          height, nx, ny, nz = caster.Bottom(a, z)
+        else
+          height, nx, ny, nz = caster.Top(a, z)
+        end
+        if height then
+          local n = v(nx, ny, nz)
+          local at: vector
+          if face == "starboard" then
+            at, n = v(height, a, z), v(ny, nx, nz)
+          else
+            at = v(a, height, z)
+          end
+          local out_ = if face == "up" then v(0, 1, 0) elseif face == "down" then v(0, -1, 0) else v(1, 0, 0)
+          if vector.dot(n, out_) < 0 then
+            n = -n
+          end
+          -- (a face near enough level for a foot, and the foot all on it)
+          if vector.dot(n, out_) > 0.85 and rests(at, n) then
+            table.insert(out, { at = at, up = n })
+          end
+        end
+      end
+    end
+    return out
+  end
+  local tops, bottoms, starboard = stands("up"), stands("down"), stands("starboard")
+  local apart = 2.4 * reach
+  local taken: { Stand } = {}
+  local firsts: { vector } = {}
+  local function free(s: Stand): boolean
+    for _, other in taken do
+      if vector.dot(s.up, other.up) > 0.5 and vector.magnitude(s.at - other.at) < apart then
+        return false
+      end
+    end
+    return true
+  end
+  local function away(p: vector): number
+    if #firsts == 0 then
+      -- (the first nearest the bow)
+      return p.z
+    end
+    local least = math.huge
+    for _, q in firsts do
+      least = math.min(least, vector.magnitude(p - q))
+    end
+    return least
+  end
+  local points: { Hardpoint } = {}
+  for _ = 1, wanted do
+    local best: { Stand }? = nil
+    local bestAway = -math.huge
+    for _, top in tops do
+      if free(top) then
+        local far = away(top.at)
+        if far > bestAway then
+          -- (beneath it, across the centre line where it can be)
+          local wish = v(-top.at.x, top.at.y, top.at.z)
+          local match: Stand? = nil
+          local near = math.huge
+          for _, bottom in bottoms do
+            local off = vector.magnitude((bottom.at - wish) * v(1, 0, 1))
+            if off < near and off < apart and free(bottom) then
+              match, near = bottom, off
+            end
+          end
+          if match then
+            best, bestAway = { top, match :: Stand }, far
+          end
+        end
+      end
+    end
+    for _, one in starboard do
+      local twin: Stand = { at = one.at * v(-1, 1, 1), up = one.up * v(-1, 1, 1) }
+      if one.at.x > 0 and free(one) and free(twin) and rests(twin.at, twin.up) then
+        local far = away(one.at)
+        if far > bestAway then
+          best, bestAway = { one, twin }, far
+        end
+      end
+    end
+    if best == nil then
+      return nil, nil, `room for {#points} of its {wanted} hardpoints on its surface`
+    end
+    local chosen = best :: { Stand }
+    table.insert(taken, chosen[1])
+    table.insert(taken, chosen[2])
+    table.insert(firsts, chosen[1].at)
+    table.insert(points, { { at = chosen[1].at, up = chosen[1].up }, { at = chosen[2].at, up = chosen[2].up } })
+  end
+  local outT: { Hardpoint } = {}
+  local outL: { Hardpoint } = {}
+  for index, point in points do
+    table.insert(if index <= turrets then outT else outL, point)
+  end
+  return outT, outL, ""
+end
+
+-- A hull's design drawn from its file (Game/View/Remodel: written out by
   -- the hull browser, worked on in Blender, and put in resource/model/
   -- hulls), in place of how 'base' draws it: its surfaces as the file has
   -- them, its hardpoints where the file's empties are and its engines in
@@ -5052,13 +5252,36 @@ do
     assert(read, `Hull: {type} is to be drawn from {Remodel.PathOf(type)}, which could not be read: {tostring(why)}`)
     local out = table.clone(base)
     local turrets, launchers = base.turrets, base.launchers
+    local ship = Ships.byId[type]
     if read.turrets and read.launchers then
       turrets, launchers = read.turrets, read.launchers
+    elseif ship and (ship.turrets + ship.launchers) > 0 then
+      -- (none in the file: found on its surface, as the generator finds them)
+      local lower, upper = v(math.huge, math.huge, math.huge), v(-math.huge, -math.huge, -math.huge)
+      for _, surface in read.surfaces do
+        local p = surface.points
+        for at = 1, #p, 3 do
+          local q = v(p[at], p[at + 1], p[at + 2])
+          lower, upper = vector.min(lower, q), vector.max(upper, q)
+        end
+      end
+      local across = upper - lower
+      local found, foundL, room = mountsOn(read, ship.turrets, ship.launchers, base.fit, math.max(across.x, across.y, across.z) / 2,
+        ship.radius)
+      if found and foundL then
+        turrets, launchers = found, foundL
+      else
+        print(`Hull: {type} is drawn from {Remodel.PathOf(type)}, which has no hardpoints, and its surface has {room}: its design's are kept`)
+        if base.place then
+          turrets, launchers = (base.place :: () -> ({ Hardpoint }, { Hardpoint }))()
+        end
+      end
     elseif base.place then
       turrets, launchers = (base.place :: () -> ({ Hardpoint }, { Hardpoint }))()
     end
     out.turrets, out.launchers, out.place, out.reach = turrets, launchers, nil, nil
     local caster: Shape.Caster? = nil
+    local autoEngines: { Exhaust }? = nil
     out.draw = function(b: Builder, specs: { MoverSpec }?)
       -- (the design laid out by itself, for its moving parts and its engines)
       local scratch = Plates.New(b.seed, base.fine, base.quality)
@@ -5081,7 +5304,17 @@ do
       for _, surface in read.surfaces do
         Plates.Given(b, surface.kind, surface.points, surface.normals, surface.tags, surface.faces)
       end
-      local engines: { Exhaust } = read.engines or own
+      -- (no mouths in the file: as many engines as the design had, on the
+      -- flats at its stern that look aft: Clearance.Engines)
+      if read.engines == nil and autoEngines == nil then
+        local Clearance = require("@lt/Game/View/Clearance") :: any
+        local found: { Exhaust } = {}
+        for _, mouth in Clearance.Engines(Clearance.SurfaceRead(read.surfaces), math.max(#own, 1)) do
+          table.insert(found, { at = mouth.at, radius = mouth.radius, outline = mouth.outline })
+        end
+        autoEngines = found
+      end
+      local engines: { Exhaust } = read.engines or (if autoEngines and #autoEngines > 0 then autoEngines else own)
       for _, engine in engines do
         exhaust(engine.at, engine.radius, engine.outline)
       end
@@ -6003,12 +6236,17 @@ end
 -- it has a twin across the centre line ('mirror').
 
 export type Placed = { kind: string, design: string?, at: { number }, up: { number }, fore: { number }, size: number, height: number,
-  lean: number?, lamp: string?, sections: number?, mirror: boolean?, rate: number? }
+  lean: number?, lamp: string?, sections: number?, mirror: boolean?, rate: number?,
+  -- (an engine's opening, "engine": its outline about its middle, each point x, y, z, u, v; its size is how big its fire is)
+  outline: { { number } }? }
 
 do
   Hull.PLACEABLE = { dish = true, radar = true, lattice = true, antenna = true, ring = true, drum = true, spar = true, vane = true }
     :: { [string]: boolean }
   Hull.PARTS = "resource/hull/parts/"
+  -- A look of Hull.looks to build hulls in, in place of their own (the
+  -- hull browser's paints, for a hull drawn from a file), while set.
+  Hull.lookAs = nil :: string?
   -- While true, hulls are built for placing on: none of the generator's
   -- dishes and antennas, and no file's (Hull.Build; the hull browser).
   Hull.editing = false
@@ -6077,6 +6315,9 @@ do
     local unit = radius / GROWN
     local out: { MoverSpec } = {}
     for index, part in parts do
+      if part.kind == "engine" then
+        continue
+      end
       local at, up, fore = vec(part.at) * unit, vector.normalize(vec(part.up)), vector.normalize(vec(part.fore))
       local size, height = part.size * unit, part.height * unit
       local made: { MoverSpec } = {}
@@ -6129,7 +6370,28 @@ do
     return out
   end
 
-  -- Placed parts made as moving parts for a hull as built (Hull.Build, as
+  -- The engines placed by hand of a hull 'radius' long each way, in its own
+-- units (each with its twin, where it has one); none, if it has none.
+function Hull.PlacedEngines(parts: { Placed }, radius: number): { Exhaust }
+  local out: { Exhaust } = {}
+  for _, part in parts do
+    local outline = part.outline
+    if part.kind == "engine" and outline then
+      for side = 1, (if part.mirror and math.abs(part.at[1]) > 1e-6 then 2 else 1) do
+        local m = if side == 2 then v(-1, 1, 1) else v(1, 1, 1)
+        -- (a twin's outline as in a mirror, as the generator's twins' are: Hull's jets)
+        local rims: { Rim } = {}
+        for _, o in outline do
+          table.insert(rims, { p = v(o[1], o[2], o[3]) * radius * m, u = o[4], v = o[5] })
+        end
+        table.insert(out, { at = vec(part.at) * radius * m, radius = part.size * radius, outline = rims })
+      end
+    end
+  end
+  return out
+end
+
+-- Placed parts made as moving parts for a hull as built (Hull.Build, as
   -- it is being placed on): in its units, painted as it is.
   function Hull.PlacedMovers(made: Built, parts: { Placed }, mode: string?): { Mover }
     local grow = made.grow or 1
@@ -6214,6 +6476,30 @@ do
           mirror = twin, rate = if m.kind == "ring" or m.kind == "drum" or m.kind == "spar" then m.rate else nil })
       end
     end
+    -- (and its engines, each with its outline: a pair across the centre line one, mirrored)
+    local engines = made.engines
+    local taken: { [number]: boolean } = {}
+    for index, e in engines do
+      local outline = e.outline
+      if not taken[index] and outline then
+        taken[index] = true
+        local twin = false
+        if e.at.x > 1e-4 then
+          for other, o in engines do
+            if not taken[other] and vector.magnitude(o.at - e.at * mirror) < 1e-3 * r then
+              taken[other], twin = true, true
+              break
+            end
+          end
+        end
+        local rims: { { number } } = {}
+        for _, rim in outline do
+          table.insert(rims, { rim.p.x / r, rim.p.y / r, rim.p.z / r, rim.u, rim.v })
+        end
+        table.insert(out, { kind = "engine", at = arr(e.at / r), up = { 0, 0, -1 }, fore = { 0, 1, 0 }, size = e.radius / r, height = 0,
+          outline = rims, mirror = twin })
+      end
+    end
     return out
   end
 end
@@ -6234,11 +6520,17 @@ function Hull.Build(type: string, pirate: boolean?, rank: number?, paint: string
   local patched = pirate == true and design.patch == nil
   local ranked = if pirate == true and rank == 1 then Hull.looks.veteran elseif pirate == true and rank == 2 then Hull.looks.captain else nil
   local yard: Look = design.look or Hull.looks[design.faction] or Hull.looks.civil
+  -- (in another look of Hull.looks, where one is asked for: the hull browser's)
+  local lookAs = Hull.lookAs
+  if lookAs and Hull.looks[lookAs] then
+    yard = Hull.looks[lookAs]
+  end
   -- (what is lit on a hull that left the yard bare is lit as its builder's hulls are)
   local coat = if pirate then nil
     else coatOf(paint, figure, if yard.bare then Hull.looks[design.faction] or Hull.looks.civil else yard)
   local key = (if patched then type .. ":pirate" else type) .. (if ranked then `:{rank}` else "")
     .. (if coat then `:{paint}:{figure or ""}` else "") .. (if Hull.editing then ":edit" else "")
+    .. (if Hull.lookAs then `:look:{Hull.lookAs}` else "")
   local made = built[key]
   if made then
     return made
@@ -6286,6 +6578,16 @@ function Hull.Build(type: string, pirate: boolean?, rank: number?, paint: string
     end
   end
   local radius = design.radius or math.max(size.x, size.y, size.z) / 2
+  -- (its engines placed by hand, where it has them: those, and only those)
+  if placed then
+    local engines = Hull.PlacedEngines(placed, radius)
+    if #engines > 0 then
+      table.clear(exhausts)
+      for _, engine in engines do
+        table.insert(exhausts, engine)
+      end
+    end
+  end
   if specs and placed then
     local ship = Ships.byId[type]
     for _, spec in Hull.PlacedSpecs(placed, radius, if ship then Hull.MODES[ship.class] else nil) do

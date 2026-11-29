@@ -6,6 +6,10 @@ release" and the ones under it as "Before that": write a release's
 section before publishing it. A section is a line beginning `## ` and
 the lines beginning `- ` under it.
 
+## Engines where the hull is
+
+- Ships whose two sides are unalike no longer have an engine floating in space beside them, the twin of one on the other side where that side has no hull; and their pods and booms on either side now have engines of their own.
+
 ## Dishes, antennas and rings that keep clear of the hull
 
 - A ship's dishes, radars, antennas, rings and spars now stand square to the hull where it curves, rather than half sunk into it on one side and hanging off it on the other.

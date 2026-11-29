@@ -73,6 +73,10 @@
 --                                 a dish's head higher or lower; a ring,
 --                                 drum or spar turning faster or slower; a
 --                                 vane fan opening wider or less
+--                  (an engine fills the flat of the hull clicked on, its
+--                  fire the shape of it, a little in from its edges: in
+--                  place of the hull's own engines, once there is one;
+--                  [ and ] make its opening bigger or smaller)
 --                  (a ring or a drum goes round the hull where it is
 --                  clicked along it, sized to the hull there; [ and ] make
 --                  its outside, or a drum's length, bigger or smaller)
@@ -221,7 +225,9 @@ return AppShell.Create(function(): Widget
     -- (Done pressed once with changes not saved: pressed again, they go)
     discard: boolean,
     -- (every point of the hull, for how big a ring round it is to be; and the mode its vanes open for)
-    points: { vector }, mode: string? }
+    points: { vector }, mode: string?,
+    -- (its faces, for the flat an engine is put on)
+    surface: Clearance.Surface }
   local edit: Edit? = nil
   local startEditing: (name: string) -> ()
   -- Which kinds of surface detail are on (Hull.DETAILS), and as words.
@@ -351,7 +357,10 @@ return AppShell.Create(function(): Widget
     local was = listed
     local remodel = if was and role == nil then Hull.Remodelled(was.name) else nil
     if was and remodel then
-      built = Hull.Build(was.name)
+      -- (in the paint the browser is showing, and a pirate's copy in theirs)
+      Hull.lookAs = PAINTS[paint]
+      built = Hull.Build(was.name, PAINTS[paint] == "unbound")
+      Hull.lookAs = nil
       fitted = if built then `from {remodel}: {#built.turrets} turrets, {#built.launchers} launchers, {#built.engines} engines`
         else `{remodel} could not be built`
     end
@@ -382,6 +391,13 @@ return AppShell.Create(function(): Widget
     local placing = edit
     if placing then
       built = placing.base
+      -- (its engines placed by hand, where it has any, in place of its own)
+      local engines = Hull.PlacedEngines(placing.parts, placing.base.radius)
+      if #engines > 0 then
+        local shown = table.clone(placing.base)
+        shown.engines = engines
+        built = shown
+      end
       model = placing.base.model
       local all: { Hull.Mover } = {}
       local generated: { Hull.Mover } = placing.base.movers or {}
@@ -929,6 +945,7 @@ return AppShell.Create(function(): Widget
     { kind = "dish" }, { kind = "radar" }, { kind = "lattice" }, { kind = "antenna", design = "rod" },
     { kind = "antenna", design = "mast" }, { kind = "antenna", design = "multi" }, { kind = "antenna", design = "segmented" },
     { kind = "antenna", design = "whip" }, { kind = "ring" }, { kind = "drum" }, { kind = "spar" }, { kind = "vane" },
+    { kind = "engine" },
   }
   local function toolName(tool: { kind: string, design: string? }): string
     return if tool.design then `antenna ({tool.design})` elseif tool.kind == "vane" then "vane fan" else tool.kind
@@ -948,8 +965,9 @@ return AppShell.Create(function(): Widget
   startEditing = function(name: string)
     Hull.Forget(name)
     Hull.editing = true
+    Hull.lookAs = PAINTS[paint]
     local base = Hull.Build(name)
-    Hull.editing = false
+    Hull.editing, Hull.lookAs = false, nil
     if base == nil then
       note = `{name} has no design to place parts on`
       return
@@ -962,9 +980,10 @@ return AppShell.Create(function(): Widget
       end
     end
     local ship = Ships.byId[name]
+    local surface = Clearance.SurfaceOf(base.meshes)
     edit = { type = name, base = base, parts = copyParts(Hull.PartsOf(name)), chosen = nil, tool = 1, version = 1,
-      solid = Clearance.Hull(base.meshes), pick = Clearance.Picker(base.meshes), dirty = false, dragging = false, clear = {}, why = {},
-      drawn = {}, discard = false, points = points, mode = if ship then Hull.MODES[ship.class] else nil }
+      solid = Clearance.Hull(base.meshes), pick = Clearance.Picker({}, surface.corners), dirty = false, dragging = false, clear = {},
+      why = {}, drawn = {}, discard = false, points = points, mode = if ship then Hull.MODES[ship.class] else nil, surface = surface }
     turning = false
     note = `placing on {name}: Tab picks a part, a click puts it down`
   end
@@ -1049,16 +1068,31 @@ return AppShell.Create(function(): Widget
     end
     -- The mouse: on the hull, where on it, and the way its face looks there.
     local cursor = Im.Cursor()
-    local overPanel = cursor.x >= x - 8 and cursor.x <= x + wide + 8 and cursor.y >= y - 8 and cursor.y <= y + 150 + 22 * 14
-    local function onHull(): (vector?, vector)
+    local overPanel = cursor.x >= x - 8 and cursor.x <= x + wide + 8 and cursor.y >= y - 8
+      and cursor.y <= y + 150 + 22 * math.min(#e.parts, 14)
+    local function onHull(): (vector?, vector, number)
       local ray = Camera_GetRay(camera, Cursor_Get())
       local from = Ray_GetPoint(ray, 0)
       local way = vector.normalize(Ray_GetPoint(ray, 1) - from)
-      local t, p, n = e.pick((from - placed.at) / placed.unit, way)
+      local t, p, n, face = e.pick((from - placed.at) / placed.unit, way)
       if t == nil then
-        return nil, n
+        return nil, n, 0
       end
-      return p, n
+      return p, n, face
+    end
+    -- An engine's opening across the flat of the hull a face is on.
+    local function engineOn(face: number, mirror: boolean?): Hull.Placed?
+      local mouth = Clearance.Mouth(e.surface, Clearance.Flat(e.surface, face, nil, 0.004), 0.15)
+      if mouth == nil then
+        return nil
+      end
+      local rims: { { number } } = {}
+      for _, rim in mouth.outline do
+        table.insert(rims, { rim.p.x / r, rim.p.y / r, rim.p.z / r, rim.u, rim.v })
+      end
+      local look = e.surface.looks[face]
+      return { kind = "engine", at = arr(mouth.at / r), up = arr(look), fore = { 0, 1, 0 }, size = mouth.radius / r, height = 0,
+        outline = rims, mirror = if mirror == nil then math.abs(mouth.at.x) > mouth.radius * 1.2 else mirror }
     end
     -- (the way toward the bow, along a face that looks 'n')
     local function along(n: vector, was: vector?): vector
@@ -1100,7 +1134,7 @@ return AppShell.Create(function(): Widget
         rate = if was then was.rate else 0.15, lamp = if was then was.lamp else "white", mirror = false }
     end
     if (Im.Pressed() or Mouse_LeftPressed()) and not overPanel and cursor.y > 160 then
-      local p, n = onHull()
+      local p, n, face = onHull()
       if p then
         -- (on a part's foot, or its twin's: picked up; else a new one put down)
         local near, best = nil :: number?, math.huge
@@ -1126,7 +1160,10 @@ return AppShell.Create(function(): Widget
         else
           local tool = TOOLS[e.tool]
           local part: Hull.Placed
-          if tool.kind == "ring" or tool.kind == "drum" then
+          if tool.kind == "engine" then
+            part = engineOn(face) or { kind = "engine", at = arr(p / r), up = arr(n), fore = { 0, 1, 0 }, size = 0.02, height = 0,
+              outline = nil, mirror = false }
+          elseif tool.kind == "ring" or tool.kind == "drum" then
             part = round(tool.kind, p.z, nil)
           elseif tool.kind == "spar" then
             part = { kind = "spar", at = arr(p / r), up = arr(n), fore = arr(along(n)), size = 0.08, height = 0.025, rate = 0.3,
@@ -1158,11 +1195,17 @@ return AppShell.Create(function(): Widget
     local chosen = if e.chosen then e.parts[e.chosen] else nil
     if e.dragging and chosen then
       if Mouse_LeftDown() then
-        local p, n = onHull()
+        local p, n, face = onHull()
         if p and vector.magnitude(p - vec(chosen.at) * r) > 1e-4 * r then
           -- (on the side the drag began on: a twin's drag moves the part across)
           local fore = along(n, vec(chosen.fore))
-          if chosen.kind == "ring" or chosen.kind == "drum" then
+          if chosen.kind == "engine" then
+            -- (fitted to the flat under the mouse)
+            local moved = engineOn(face, chosen.mirror)
+            if moved then
+              chosen.at, chosen.up, chosen.size, chosen.outline = moved.at, moved.up, moved.size, moved.outline
+            end
+          elseif chosen.kind == "ring" or chosen.kind == "drum" then
             -- (along the hull, sized to it where it is)
             local moved = round(chosen.kind, p.z, chosen)
             chosen.at, chosen.size, chosen.height = moved.at, moved.size, moved.height
@@ -1195,7 +1238,13 @@ return AppShell.Create(function(): Widget
     end
     if chosen and not e.dragging then
       local function by(k: number)
-        if chosen.kind == "ring" or chosen.kind == "drum" then
+        local outline = chosen.outline
+        if chosen.kind == "engine" and outline then
+          for _, o in outline do
+            o[1], o[2], o[3] = o[1] * k, o[2] * k, o[3] * k
+          end
+          chosen.size *= k
+        elseif chosen.kind == "ring" or chosen.kind == "drum" then
           -- (a ring's inside stays clear of the hull: only its outside, or a drum's length)
           chosen.height = math.max(chosen.height * k, chosen.size * (if chosen.kind == "ring" then 1.1 else 0.02))
         else

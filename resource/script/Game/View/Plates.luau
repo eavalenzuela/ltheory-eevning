@@ -816,6 +816,29 @@ function Plates.Given(b: Builder, kind: string, points: { number }, normals: { n
     given[kind] = into
   end
   local mesh, base = into.mesh, into.points
+  -- (a pirate's copy: plate by plate, as their plates are, its plating
+  -- patched and its trim gone to frame; a plate's points share its tone)
+  local patched = b.patch
+  if patched then
+    local swapped: { number } = table.create(#tags)
+    for index, tag in tags do
+      local was = math.floor(tag)
+      local tone = tag - was
+      local paint = was
+      local function roll(salt: number): number
+        return (math.sin(tone * 9173.31 + salt * 37.719 + b.seed) * 43758.5453) % 1
+      end
+      if paint == Plates.PLATING and roll(12) < patched * 0.40 then
+        paint = if roll(13) < 0.3 then Plates.FRAME else Plates.PATCH
+      elseif paint == Plates.PATCH and roll(12) < patched * 0.30 then
+        paint = Plates.PLATING
+      elseif paint == Plates.TRIM and roll(12) < patched * 0.5 then
+        paint = Plates.FRAME
+      end
+      swapped[index] = paint + tone
+    end
+    tags = swapped
+  end
   for at = 1, #points, 3 do
     local index = (at - 1) // 3
     Mesh_AddVertex(mesh, vector.create(points[at], points[at + 1], points[at + 2]),
