@@ -87,6 +87,9 @@
 --                  Done. Each part is green where it keeps clear of the
 --                  hull through all it does and stands on it, red where not
 --                  (Game/View/Clearance)
+--   L              read the hull found by name from its files again (its
+--                  .glb and its parts): done by itself, too, every two
+--                  seconds or so, when either has changed on disk
 --   X              export the hull found by name, as the game draws it,
 --                  for Blender: cache/hulls-export/<its id>.glb (Game/
 --                  View/Remodel says what is in it). Put back in
@@ -217,6 +220,9 @@ return AppShell.Create(function(): Widget
   local plain = false       -- nothing written over the picture (a script's sheet)
   local broad = false       -- only broad hulls are stepped to
   local note = ""           -- what was last kept
+  -- (what the files of the hull found by name were like when last read, and when they were last looked at)
+  local filesWere = ""
+  local filesLooked = 0
   -- Placing parts by hand on the hull found by name (T): nil while not.
   type Edit = { type: string, base: Hull.Built, parts: { Hull.Placed }, chosen: number?, tool: number, version: number,
     solid: Clearance.Solid, pick: Clearance.Picker, dirty: boolean, dragging: boolean, clear: { boolean }, why: { string },
@@ -355,7 +361,9 @@ return AppShell.Create(function(): Widget
     end
     -- (a hull found by name that is drawn from a file is shown as the game draws it)
     local was = listed
-    local remodel = if was and role == nil then Hull.Remodelled(was.name) else nil
+    -- (or placed parts of its own: the game draws it with those)
+    local remodel = if was and role == nil then Hull.Remodelled(was.name)
+      or (if Hull.PartsOf(was.name) then `{Hull.PARTS}{was.name}.json` else nil) else nil
     if was and remodel then
       -- (in the paint the browser is showing, and a pirate's copy in theirs)
       Hull.lookAs = PAINTS[paint]
@@ -732,7 +740,8 @@ return AppShell.Create(function(): Widget
       end
       local words: { string } = {}
       for index, part in e.parts do
-        table.insert(words, `{index}:{part.design or part.kind}{if part.mirror then "+twin" else ""}:{if e.clear[index] == false then "RED" else "ok"}`)
+        table.insert(words, `{index}:{part.design or part.kind}{if part.mirror then "+twin" else ""}:{if e.clear[index] == false then "RED" else "ok"}`
+          .. string.format(":at(%.3f %.3f %.3f) s%.4f h%.4f", part.at[1], part.at[2], part.at[3], part.size, part.height))
       end
       return `{#e.parts} parts{if e.dirty then " (not saved)" else ""}: ` .. table.concat(words, " ")
     end,
@@ -945,7 +954,7 @@ return AppShell.Create(function(): Widget
     { kind = "dish" }, { kind = "radar" }, { kind = "lattice" }, { kind = "antenna", design = "rod" },
     { kind = "antenna", design = "mast" }, { kind = "antenna", design = "multi" }, { kind = "antenna", design = "segmented" },
     { kind = "antenna", design = "whip" }, { kind = "ring" }, { kind = "drum" }, { kind = "spar" }, { kind = "vane" },
-    { kind = "engine" },
+    { kind = "engine" }, { kind = "collar" },
   }
   local function toolName(tool: { kind: string, design: string? }): string
     return if tool.design then `antenna ({tool.design})` elseif tool.kind == "vane" then "vane fan" else tool.kind
@@ -1133,6 +1142,49 @@ return AppShell.Create(function(): Widget
       return { kind = kind, at = { 0, middle / r, z / r }, up = { 0, 1, 0 }, fore = { 0, 0, 1 }, size = inner / r, height = inner * ratio / r,
         rate = if was then was.rate else 0.15, lamp = if was then was.lamp else "white", mirror = false }
     end
+    -- A collar round the engine nearest 'p' (the hull's own, or those
+    -- placed), a little forward of its opening, clear of the hull about it.
+    local function collarAt(p: vector): Hull.Placed
+      local part: Hull.Placed
+      local engines: { Hull.Exhaust } = Hull.PlacedEngines(e.parts, r)
+      if #engines == 0 then
+        engines = e.base.engines
+      end
+      local nearest: Hull.Exhaust? = nil
+      for _, engine in engines do
+        if nearest == nil or vector.magnitude(engine.at - p) < vector.magnitude((nearest :: Hull.Exhaust).at - p) then
+          nearest = engine
+        end
+      end
+      local engine = nearest
+      if engine then
+        local reach = engine.radius
+        local rims: { Hull.Rim } = engine.outline or {}
+        for _, rim in rims do
+          reach = math.max(reach, vector.magnitude(rim.p))
+        end
+        local at = engine.at + vector.create(0, 0, engine.radius * 0.35)
+        -- (clear of the hull about the engine there, as a ring round the hull is: its farthest point from
+        -- the engine's line, near it, within the collar's depth along it)
+        local inner = reach * 1.45
+        local deep = inner * 0.15
+        for _, q in e.surface.corners do
+          local off = vector.create(q.x - at.x, q.y - at.y, 0)
+          local far = vector.magnitude(off)
+          -- (its vanes reach in to three quarters of it: those clear of it too)
+          if math.abs(q.z - at.z) < deep * 1.5 and far < reach * 3 then
+            inner = math.max(inner, far / 0.74)
+          end
+        end
+        part = { kind = "collar", at = arr(at / r), up = { 0, 1, 0 }, fore = { 0, 0, 1 }, size = inner / r, height = inner * 0.08 / r,
+          rate = 0.6, mirror = math.abs(at.x) > inner * 1.2 }
+      else
+        note = "a collar goes round an engine: this hull has none"
+        part = { kind = "collar", at = arr(p / r), up = { 0, 1, 0 }, fore = { 0, 0, 1 }, size = 0.03, height = 0.003, rate = 0.6,
+          mirror = false }
+      end
+      return part
+    end
     if (Im.Pressed() or Mouse_LeftPressed()) and not overPanel and cursor.y > 160 then
       local p, n, face = onHull()
       if p then
@@ -1160,7 +1212,9 @@ return AppShell.Create(function(): Widget
         else
           local tool = TOOLS[e.tool]
           local part: Hull.Placed
-          if tool.kind == "engine" then
+          if tool.kind == "collar" then
+            part = collarAt(p)
+          elseif tool.kind == "engine" then
             part = engineOn(face) or { kind = "engine", at = arr(p / r), up = arr(n), fore = { 0, 1, 0 }, size = 0.02, height = 0,
               outline = nil, mirror = false }
           elseif tool.kind == "ring" or tool.kind == "drum" then
@@ -1199,7 +1253,12 @@ return AppShell.Create(function(): Widget
         if p and vector.magnitude(p - vec(chosen.at) * r) > 1e-4 * r then
           -- (on the side the drag began on: a twin's drag moves the part across)
           local fore = along(n, vec(chosen.fore))
-          if chosen.kind == "engine" then
+          if chosen.kind == "collar" then
+            -- (round the engine nearest the mouse)
+            local moved = collarAt(p)
+            chosen.at, chosen.size, chosen.height, chosen.mirror = moved.at, moved.size, moved.height, moved.mirror
+            p, n, fore = vec(chosen.at) * r, vector.create(0, 1, 0), vector.create(0, 0, 1)
+          elseif chosen.kind == "engine" then
             -- (fitted to the flat under the mouse)
             local moved = engineOn(face, chosen.mirror)
             if moved then
@@ -1266,7 +1325,7 @@ return AppShell.Create(function(): Widget
       if tip ~= 0 then
         if chosen.kind == "antenna" then
           chosen.lean = math.clamp((chosen.lean or 0) + tip * math.pi / 36, 0, math.pi / 2)
-        elseif chosen.kind == "ring" or chosen.kind == "drum" or chosen.kind == "spar" then
+        elseif chosen.kind == "ring" or chosen.kind == "drum" or chosen.kind == "spar" or chosen.kind == "collar" then
           -- (faster or slower round, and the other way past still)
           chosen.rate = (chosen.rate or 0.15) + tip * 0.05
         elseif chosen.kind == "vane" then
@@ -1333,7 +1392,7 @@ return AppShell.Create(function(): Widget
           x, foot, 15, Im.DIM)
         Im.Text("right-drag turns the view, the wheel moves in and out", x, foot + 22, 15, Im.DIM)
       else
-      Im.Text("Left / Right: seed      Down / Up: ten seeds      R: random      B: broad only      [ / ]: size      S: style      A: sides alike or not      P: paint      F: as a ship      1-9: detail      , .: its seed      M: fins symmetric      W C E O: warp, scan, ewar, mode      G: small craft      K: keep      X: export      Space: turn",
+      Im.Text("L: read again      Left / Right: seed      Down / Up: ten seeds      R: random      B: broad only      [ / ]: size      S: style      A: sides alike or not      P: paint      F: as a ship      1-9: detail      , .: its seed      M: fins symmetric      W C E O: warp, scan, ewar, mode      G: small craft      K: keep      X: export      Space: turn",
         x, foot, 15, Im.DIM)
       Im.Text("right-drag turns it, the wheel moves in and out", x, foot + 22, 15, Im.DIM)
       end
@@ -1415,7 +1474,38 @@ return AppShell.Create(function(): Widget
             note = "find a hull by name (the search box) to export it"
           end
         end
-        if Key_Pressed(Key_T()) then
+        -- (the hull found by name's files: read again where they have changed, or on L)
+      local listedNow = listed
+      if listedNow then
+        filesLooked += FrameTimer_Get()
+        local forced = Key_Pressed(Key_L())
+        if forced or filesLooked > 2 then
+          filesLooked = 0
+          local words: { string } = { listedNow.name }
+          for _, path in { `resource/model/hulls/{listedNow.name}.glb`, `{Hull.PARTS}{listedNow.name}.json` } do
+            local data = Host.ReadFile(path)
+            if data then
+              -- (its length and a sum of some of its bytes: enough to tell it has changed)
+              local sum = 0
+              local long = buffer.len(data)
+              for at = 0, long - 1, math.max(1, long // 4096) do
+                sum = (sum * 31 + buffer.readu8(data, at)) % 2147483647
+              end
+              table.insert(words, `{long}:{sum}`)
+            else
+              table.insert(words, "none")
+            end
+          end
+          local now = table.concat(words, " ")
+          if forced or (filesWere ~= "" and now ~= filesWere and string.sub(filesWere, 1, #listedNow.name) == listedNow.name) then
+            Hull.Reload(listedNow.name)
+            key = ""
+            note = `read {listedNow.name} from its files again`
+          end
+          filesWere = now
+        end
+      end
+      if Key_Pressed(Key_T()) then
           local was = listed
           if was then
             startEditing(was.name)

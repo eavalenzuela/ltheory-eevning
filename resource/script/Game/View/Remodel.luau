@@ -65,7 +65,7 @@ end
 local KINDS: { [string]: boolean } = { plates = true, skin = true, apart = true }
 -- (the kinds of moving part placed by hand, written as empties)
 local PLACED: { [string]: boolean } = { dish = true, radar = true, lattice = true, antenna = true, ring = true, drum = true, spar = true,
-  vane = true }
+  vane = true, collar = true }
 -- (a tone for what was made in Blender, which has none: the middle one)
 local TONE = 0.485
 
@@ -466,6 +466,13 @@ end
 -- A hull's file brought back, in its own units; or nil and why. (Read
 -- once.)
 local readCache: { [string]: Read } = {}
+
+-- Forget what was read of a hull's file, and whether it has one: it is
+-- read again when it is next asked for.
+function Remodel.Forget(type: string)
+  has[type] = nil
+  readCache[type] = nil
+end
 function Remodel.Read(type: string): (Read?, string?)
   local had = readCache[type]
   if had then

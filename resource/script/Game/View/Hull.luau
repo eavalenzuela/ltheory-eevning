@@ -3139,6 +3139,20 @@ function Hull.RingParts(shape: string, inner: number, outer: number, thick: numb
   return bits
 end
 
+-- An engine's collar's parts (Movers' "collar"): a band 'r' from the
+-- engine's line, 'thick' thick and 'deep' each way along it, with a
+-- torus at its after edge and vanes in from it, in the generator's units.
+function Hull.CollarParts(r: number, thick: number, deep: number): { Bit }
+  -- (a true band, as deep as the frame stands out behind the hull's face: Hull's jets)
+  local bits: { Bit } = { hoop(PLATING, r, r + thick, deep, 48), torus(FRAME, r + thick, thick * 0.4, -deep, 48) }
+  for i = 0, 5 do
+    local a = i / 6 * 2 * math.pi
+    local from, to = v(r * 0.78 * math.cos(a), r * 0.78 * math.sin(a), 0), v(r * math.cos(a), r * math.sin(a), 0)
+    table.insert(bits, slab(PATCH, from, to, v(0, 0, 1), deep * 0.83, thick * 0.4, 0.2))
+  end
+  return bits
+end
+
 -- A spar's parts (Movers' "spar"): a boom 'reach' each way, turning 'h'
 -- over its foot, 'thick' thick, in the generator's units.
 function Hull.SparParts(reach: number, h: number, thick: number): { Bit }
@@ -3484,15 +3498,9 @@ local function movingParts(detail: Detail, out: { MoverSpec }, emit: (spec: Move
         -- (round the after end of the engine's frame, clear of its corners: Hull's jets)
         local r = math.sqrt((e.wide * 0.8) ^ 2 + (e.high * 0.72) ^ 2) * 1.12
         local thick = math.max(u * 0.005, r * 0.08)
-        -- (a true band, as deep as the frame stands out behind the hull's face: Hull's jets)
-        local bits: { Bit } = { hoop(PLATING, r, r + thick, 0.12, 48), torus(FRAME, r + thick, thick * 0.4, -0.12, 48) }
-        for i = 0, 5 do
-          local a = i / 6 * 2 * math.pi
-          local from, to = v(r * 0.78 * math.cos(a), r * 0.78 * math.sin(a), 0), v(r * math.cos(a), r * math.sin(a), 0)
-          table.insert(bits, slab(PATCH, from, to, v(0, 0, 1), 0.1, thick * 0.4, 0.2))
-        end
+        local bits = Hull.CollarParts(r, thick, 0.12)
         local spec: MoverSpec = { kind = "collar", at = v(e.at.x, e.at.y, e.at.z - 0.19), up = UP, fore = BOW, bits = bits,
-          rate = rate * 4, pace = pace, phase = phase }
+          rate = rate * 4, pace = pace, phase = phase, size = r, height = thick }
         -- (an engine's collar that would turn through the hull: another shape)
         if not ctx.sweeps(spec, { twin = e.both }) then
           return false
@@ -5330,6 +5338,8 @@ end
 
   -- Whether each hull's design has been asked whether it is drawn from a file.
   local remodelAsked: { [string]: boolean } = {}
+  -- (and the design each had before it was drawn from its file)
+  local unremodelled: { [string]: Design } = {}
 
   function designOf(type: string): Design?
     local wait = pending[type]
@@ -5344,11 +5354,26 @@ end
     if design and not remodelAsked[type] then
       remodelAsked[type] = true
       if Remodel.Has(type) then
+        unremodelled[type] = design
         design = remodelled(type, design)
         designs[type] = design
       end
     end
     return design
+  end
+
+  -- Read a hull's files again, as they are now: its .glb and its parts
+  -- (the hull browser, when either has changed on disk). Every built copy
+  -- of it is forgotten.
+  function Hull.Reload(type: string)
+    local was = unremodelled[type]
+    if was then
+      designs[type] = was
+      unremodelled[type] = nil
+    end
+    remodelAsked[type] = nil
+    Remodel.Forget(type)
+    ;(Hull :: any).Forget(type)
   end
 
   -- Whether a hull is drawn from a file (Game/View/Remodel), and which.
@@ -6241,7 +6266,8 @@ export type Placed = { kind: string, design: string?, at: { number }, up: { numb
   outline: { { number } }? }
 
 do
-  Hull.PLACEABLE = { dish = true, radar = true, lattice = true, antenna = true, ring = true, drum = true, spar = true, vane = true }
+  Hull.PLACEABLE = { dish = true, radar = true, lattice = true, antenna = true, ring = true, drum = true, spar = true, vane = true,
+    collar = true }
     :: { [string]: boolean }
   Hull.PARTS = "resource/hull/parts/"
   -- A look of Hull.looks to build hulls in, in place of their own (the
@@ -6331,7 +6357,12 @@ do
           part.lamp ~= nil), rate = part.rate or 0.15, pace = 1, phase = 0, size = size, height = height,
           lamp = if part.lamp then LAMP_WHITE else nil }
         table.insert(made, spec)
-      elseif part.kind == "spar" then
+      elseif part.kind == "collar" then
+      -- (round an engine: 'size' from its line, 'height' thick, as deep along it as a seventh of its size)
+      local spec: MoverSpec = { kind = "collar", at = at, up = up, fore = fore, bits = Hull.CollarParts(size, height, size * 0.15),
+        rate = part.rate or 0.6, pace = 1, phase = 0, size = size, height = height }
+      table.insert(made, spec)
+    elseif part.kind == "spar" then
         local spec: MoverSpec = { kind = "spar", at = at, up = up, fore = fore,
           bits = Hull.SparParts(size, height, math.max(size * 0.035, height * 0.08)), rate = part.rate or 0.3, pace = 1, phase = 0,
           size = size, height = height }
@@ -6473,7 +6504,7 @@ end
         local lamp = if m.lamp == LAMP_RED then "red" elseif m.lamp == LAMP_WHITE then "white" else nil
         table.insert(out, { kind = m.kind, design = m.design, at = { at.x / r, at.y / r, at.z / r }, up = arr(up), fore = arr(m.fore),
           size = (m.size :: number) / r, height = (m.height :: number) / r, lean = lean, lamp = lamp, sections = sections,
-          mirror = twin, rate = if m.kind == "ring" or m.kind == "drum" or m.kind == "spar" then m.rate else nil })
+          mirror = twin, rate = if m.kind == "ring" or m.kind == "drum" or m.kind == "spar" or m.kind == "collar" then m.rate else nil })
       end
     end
     -- (and its engines, each with its outline: a pair across the centre line one, mirrored)
