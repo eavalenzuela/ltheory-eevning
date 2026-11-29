@@ -2828,6 +2828,25 @@ function Scene.Sync(scene: Scene, session: Session.Session)
       local ball = state.balls[id]
       placeArms(scene, scene.arms[id], proxy, at, ball.radius, ball.vitals.running, seconds)
       moveParts(scene, game, id, built, proxy, at, ball, container, seconds)
+      -- (a variable frame's gun fires from the gun in its hands, and its
+      -- missiles leave from its pack, wherever those are now: Game/View/Frame)
+      local moving = scene.movers[id]
+      if moving and moving.built == built and state.drones[id] then
+        local unit = ball.radius / built.radius
+        for _, piece in moving.pieces do
+          local mouth, fires = piece.mover.mouth, piece.mover.fires
+          if mouth and fires then
+            local object = piece.object
+            local there = object:GetPos() + (object:GetRight() * mouth.x + object:GetUp() * mouth.y + object:GetLook() * mouth.z) * unit
+            for _, item in Core.Query.Fitted(game, id) do
+              local weapon = Modules.byId[item.type].weapon
+              if weapon and ((fires == "pack") == (weapon.family == "missile")) then
+                scene.screen[-item.id] = there
+              end
+            end
+          end
+        end
+      end
     end
   end
 

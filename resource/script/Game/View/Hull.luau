@@ -2965,7 +2965,9 @@ export type Mover = { kind: string, model: Model, head: Model?, glow: Model?, at
   -- (and as the mech, "aim" or "trail" about 'pivot': Game/View/Frame's swing;
   -- and how far it swings out at the middle of a change; and the part it
   -- hangs on, by its place in the list, which carries it as it changes)
-  swing: string?, pivot: vector?, arc: vector?, parent: number? }
+  swing: string?, pivot: vector?, arc: vector?, parent: number?,
+  -- (where its shots leave it, in its own frame, and of which weapon: Game/View/Frame)
+  mouth: vector?, fires: string? }
 
 -- What a moving part is made of before it is a model: boxes in its own
 -- frame (its 'up' its y, its 'fore' its z, its pivot the origin) in the
@@ -2981,7 +2983,9 @@ type MoverSpec = { kind: string, at: vector, up: vector, fore: vector, bits: { B
   headAt: number?, lean: number?, rate: number?, open: number?, mode: string?, pace: number, phase: number, out: vector?,
   design: string?, heads: { { Bit } }?, curl: number?, sections: { { bits: { Bit }, length: number } }?,
   toAt: vector?, toFore: vector?, toUp: vector?, late: number?, nozzles: { { at: vector, way: vector, radius: number } }?,
-  swing: string?, pivot: vector?, arc: vector?, parent: number? }
+  swing: string?, pivot: vector?, arc: vector?, parent: number?,
+  -- (where its shots leave it, in its own frame, and of which weapon: Game/View/Frame)
+  mouth: vector?, fires: string? }
 
 local LAMP_RED, LAMP_GREEN, LAMP_WHITE = Plates.LAMP_RED, Plates.LAMP_GREEN, Plates.LAMP_WHITE
 local BOW, STERN = v(0, 0, 1), v(0, 0, -1)
@@ -4661,7 +4665,8 @@ function Small.Frame(seed: number): Design
             toAt = part.mech.at * G, toFore = part.mech.fore, toUp = part.mech.up, late = part.late, mode = "mech",
             bits = scaled(part.bits), pace = 1, phase = 0, nozzles = nozzles, swing = part.swing,
             pivot = if part.pivot then part.pivot * G else nil, arc = if part.arc then part.arc * G else nil,
-            parent = if part.parent then place[part.parent] else nil })
+            parent = if part.parent then place[part.parent] else nil, mouth = if part.mouth then part.mouth * G else nil,
+            fires = part.fires })
         end
       end
     end }
@@ -5417,6 +5422,7 @@ local function moversOf(specs: { MoverSpec }, look: Look, bend: ((p: vector) -> 
       toAt = if spec.toAt then place(spec.toAt) else nil, toFore = spec.toFore, toUp = spec.toUp, late = spec.late,
       swing = spec.swing, pivot = if spec.pivot then place(spec.pivot) else nil,
       arc = if spec.arc then spec.arc * GROWN * scale else nil, parent = spec.parent,
+      mouth = if spec.mouth then spec.mouth * GROWN * scale else nil, fires = spec.fires,
       nozzles = if spec.nozzles then (function(): { { at: vector, way: vector, radius: number } }
         local made: { { at: vector, way: vector, radius: number } } = {}
         for _, nozzle in spec.nozzles :: { { at: vector, way: vector, radius: number } } do

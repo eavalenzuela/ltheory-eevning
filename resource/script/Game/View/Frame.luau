@@ -68,6 +68,9 @@ export type Part = { name: string, bits: { Bit }, fighter: Pose, mech: Pose, lat
   swing: string?, pivot: vector?,
   -- (how far, and which way, it swings out from its straight way at the middle of a change)
   arc: vector?,
+  -- (where its shots leave it, in its own frame, and of which weapon:
+  -- "gun", the gun's rounds; "pack", the swarm missiles)
+  mouth: vector?, fires: string?,
   -- (the part it hangs on, by name: it changes as that carries it, its
   -- own way from the one pose to the other taken over that part, round
   -- it, and never off on its own: the owner, 2026-11-28, "pieces aren't
@@ -323,6 +326,7 @@ function Frame.Make(seed: number): Made
   end
   table.insert(parts, {
     name = "backpack", late = 0.15, bits = backpack, nozzles = thrusters, parent = "fuselage",
+    mouth = v(0, pack.y + 0.03, -pack.z * 0.3), fires = "pack",
     fighter = pose(v(0, tt + 0.03, FZ - tl - 0.1), v(0, 0, 1), v(0, 1, 0)),
     mech = pose(v(0, MY + 0.02, -tt - 0.07), v(0, 1, 0), v(0, 0, -1)),
   })
@@ -473,7 +477,7 @@ function Frame.Make(seed: number): Made
   -- foregrip under it; under the belly; in both hands, level ahead.
   table.insert(parts, {
     -- (held by the mech's right hand: the fighter's left arm)
-    name = "gun", late = 0.55, parent = "forearm.left",
+    name = "gun", late = 0.55, parent = "forearm.left", mouth = v(0, 0, gunL + 0.04), fires = "gun",
     bits = {
       tube(FRAME, { v(0, 0, gunL * 0.2), v(0, 0, gunL) }, { 0.024, 0.02 }, 10),
       tube(PLATING, { v(0, 0, gunL * 0.92), v(0, 0, gunL + 0.03) }, { 0.032, 0.032 }, 10),

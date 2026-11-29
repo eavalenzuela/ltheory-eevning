@@ -273,10 +273,14 @@ function Drones.Put(state: State.State, ship: State.Ship, ball: State.Ball, type
   if type.charge ~= "" then
     Items.Add(state, type.charge, 4000, drone.id, "cargo")
   end
-  -- (a variable frame's pack of swarm missiles, as many as it carries out)
+  -- (a variable frame's pack of swarm missiles, as many volleys loaded as
+  -- it carries out, and none in its hold: refilled only by being taken
+  -- aboard and launched again)
   if type.pack and type.packCharge then
-    Items.Equip(state, drone.id, type.pack, type.packCharge)
-    Items.Add(state, type.packCharge, type.packRounds or 0, drone.id, "cargo")
+    local pack = Items.Equip(state, drone.id, type.pack, type.packCharge)
+    if pack then
+      pack.rounds = math.min(pack.rounds, type.packRounds or 0)
+    end
   end
   local n = #state.droneIds
   -- (a drone before it is launched, so that what it is counts in how it leaves: a Trident's bonus, Tactical/Vitals)
