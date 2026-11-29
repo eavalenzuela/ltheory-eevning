@@ -20,9 +20,19 @@
 --   * its engines as flat faces across their openings, "engine.N" in
 --     the material "mouth": the nozzle and fire are drawn to fit the
 --     outline of each (Game/View/Effects' Thrust).
+--   * its dishes, antennas, rings, drums, spars and vane fans placed by
+--     hand (Game/View/Hull's Placed),
+--     each an empty standing where its foot is, its Z axis (in Blender)
+--     out of the hull and its Y toward what it faces, named for what it
+--     is and how it is made: "antenna.rod.2 s0.08 h0.0024 l30 white n4
+--     twin" (its kind and design, which one, then its size, height, lean
+--     in degrees (a vane fan's spread too), its lamp, its
+--     sections (a fan's vanes), how fast it turns (r), and "twin" for one
+--     with a twin across the centre line). Scaled in Blender, it is made
+--     bigger.
 -- All of it hangs on one empty named for the hull, scaled so that what
--- is under it is in metres. Its moving parts are not written: they are
--- made as they always are.
+-- is under it is in metres. Its other moving parts are not written: they
+-- are made as they always are.
 --
 -- Brought back (Remodel.Read): a hull with a file at
 -- resource/model/hulls/<its id>.glb is drawn from that file in place of
@@ -53,6 +63,9 @@ for index, name in Remodel.PAINTS do
   PAINT_OF[name] = index - 1
 end
 local KINDS: { [string]: boolean } = { plates = true, skin = true, apart = true }
+-- (the kinds of moving part placed by hand, written as empties)
+local PLACED: { [string]: boolean } = { dish = true, radar = true, lattice = true, antenna = true, ring = true, drum = true, spar = true,
+  vane = true }
 -- (a tone for what was made in Blender, which has none: the middle one)
 local TONE = 0.485
 
@@ -73,6 +86,10 @@ export type Hull = {
   engines: { Exhaust },
   metres: number,
   colours: { [number]: { number } },
+  -- (and its parts placed by hand, if it has them, and how far its middle
+  -- is from its ends, in its units, that they are measured in halves of)
+  parts: { Placed }?,
+  radius: number?,
 }
 
 -- What is brought back: in the hull's own units, as it is drawn (its
@@ -85,7 +102,13 @@ export type Read = {
   engines: { Exhaust }?,
   -- (every part that is not lit, for asking whether a point is inside it)
   solid: { Shape.Part },
+  -- Its dishes and antennas placed by hand, where it has any (in halves of
+  -- its length, as Game/View/Hull's Placed are).
+  parts: { Placed }?,
 }
+
+export type Placed = { kind: string, design: string?, at: { number }, up: { number }, fore: { number }, size: number, height: number,
+  lean: number?, lamp: string?, sections: number?, mirror: boolean?, rate: number? }
 
 -- (the file's way round from the hull's, and back: half a turn about the
 -- back, which mirrors nothing)
@@ -224,6 +247,37 @@ function Remodel.Write(type: string, hull: Hull, path: string): (boolean, string
         })
       end
     end
+  end
+  -- Its dishes and antennas placed by hand: an empty each, named for what it is.
+  local radius = hull.radius or 1
+  local placed: { Placed } = hull.parts or {}
+  for index, part in placed do
+    local up = vector.normalize(vector.create(part.up[1], part.up[2], part.up[3]))
+    local fore = facing({ at = vector.create(0, 0, 0), up = up, fore = vector.create(part.fore[1], part.fore[2], part.fore[3]) })
+    local side = vector.cross(up, fore)
+    local x, y, z = out(side), out(up), out(fore)
+    local words = { `{part.kind}{if part.design then "." .. part.design else ""}.{index}`, string.format("s%.4g", part.size),
+      string.format("h%.4g", part.height) }
+    if part.lean then
+      table.insert(words, string.format("l%.3g", math.deg(part.lean)))
+    end
+    if part.lamp then
+      table.insert(words, part.lamp)
+    end
+    if part.sections then
+      table.insert(words, `n{part.sections}`)
+    end
+    if part.rate then
+      table.insert(words, string.format("r%.3g", part.rate))
+    end
+    if part.mirror then
+      table.insert(words, "twin")
+    end
+    table.insert(nodes, {
+      name = table.concat(words, " "),
+      at = out(vector.create(part.at[1], part.at[2], part.at[3]) * radius),
+      turn = quaternion(vector.create(x[1], x[2], x[3]), vector.create(y[1], y[2], y[3]), vector.create(z[1], z[2], z[3])),
+    })
   end
   -- Its engines: each a flat face across its opening, facing aft.
   local mouth = false
@@ -405,8 +459,14 @@ local function mouthOf(part: Shape.Part, unit: number): Exhaust?
   return { at = middle, radius = math.min(highA - lowA, highU - lowU) / 2 * 1.25, outline = outline }
 end
 
--- A hull's file brought back, in its own units; or nil and why.
+-- A hull's file brought back, in its own units; or nil and why. (Read
+-- once.)
+local readCache: { [string]: Read } = {}
 function Remodel.Read(type: string): (Read?, string?)
+  local had = readCache[type]
+  if had then
+    return had, nil
+  end
   local shape, why = File.Read(Remodel.PathOf(type))
   if shape == nil then
     return nil, why
@@ -512,6 +572,62 @@ function Remodel.Read(type: string): (Read?, string?)
   end
   read.turrets = if #turrets > 0 or #launchers > 0 then turrets else nil
   read.launchers = if #turrets > 0 or #launchers > 0 then launchers else nil
+  -- Its dishes and antennas placed by hand: each an empty named for what
+  -- it is, measured in halves of the hull's length (as it is drawn, from
+  -- what was read).
+  local lower, upper = vector.create(math.huge, math.huge, math.huge), vector.create(-math.huge, -math.huge, -math.huge)
+  for _, surface in read.surfaces do
+    local p = surface.points
+    for at = 1, #p, 3 do
+      local q = vector.create(p[at], p[at + 1], p[at + 2])
+      lower, upper = vector.min(lower, q), vector.max(upper, q)
+    end
+  end
+  local size = upper - lower
+  local half = math.max(size.x, size.y, size.z) / 2
+  local parts: { Placed } = {}
+  for _, node in nodes do
+    -- (Blender numbers a copy: "dish.3 s0.04 h0.03.001")
+    local name = string.gsub(node.name, "%.%d%d%d$", "")
+    local first = string.match(name, "^(%S+)") or ""
+    local kind, rest = string.match(first, "^(%a+)%.?(.*)$")
+    if not node.mesh and kind and PLACED[kind] and half > 0 then
+      local design = if kind == "antenna" then string.match(rest or "", "^(%a+)") else nil
+      local part: Placed = { kind = kind, design = design, at = {}, up = {}, fore = {}, size = 0.04, height = 0.03 }
+      for word in string.gmatch(name, "%S+") do
+        local letter, number = string.match(word, "^([shlnr])([%d%.%-e]+)$")
+        local value = if number then tonumber(number) else nil
+        if letter == "s" and value then
+          part.size = value
+        elseif letter == "h" and value then
+          part.height = value
+        elseif letter == "l" and value then
+          part.lean = math.rad(value)
+        elseif letter == "n" and value then
+          part.sections = math.floor(value)
+        elseif letter == "r" and value then
+          part.rate = value
+        elseif word == "red" or word == "white" then
+          part.lamp = word
+        elseif word == "twin" then
+          part.mirror = true
+        end
+      end
+      local p = column(node.place, 4)
+      local y, z = column(node.place, 2), column(node.place, 3)
+      -- (made bigger in Blender, it is bigger)
+      local grown = vector.magnitude(column(node.place, 1)) / unit
+      part.size *= grown
+      part.height *= grown
+      local at = back(p.x, p.y, p.z) / unit / half
+      local up = vector.normalize(back(y.x, y.y, y.z))
+      local fore = vector.normalize(back(z.x, z.y, z.z))
+      part.at, part.up, part.fore = { at.x, at.y, at.z }, { up.x, up.y, up.z }, { fore.x, fore.y, fore.z }
+      table.insert(parts, part)
+    end
+  end
+  read.parts = if #parts > 0 then parts else nil
+  readCache[type] = read
   return read, nil
 end
 

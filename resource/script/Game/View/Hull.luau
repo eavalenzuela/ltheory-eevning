@@ -2970,7 +2970,7 @@ export type Mover = { kind: string, model: Model, head: Model?, glow: Model?, at
   mouth: vector?, fires: string?,
   -- (a dish's or an antenna's size, as its spec has it, and the lamp at an
   -- antenna's tip: Hull.Placed)
-  size: number?, height: number?, lamp: number? }
+  size: number?, height: number?, lamp: number?, owner: number?, twin: boolean? }
 
 -- What a moving part is made of before it is a model: boxes in its own
 -- frame (its 'up' its y, its 'fore' its z, its pivot the origin) in the
@@ -2993,7 +2993,9 @@ type MoverSpec = { kind: string, at: vector, up: vector, fore: vector, bits: { B
   -- rim from its middle and how high its head turns; an antenna's height
   -- and its mast's thickness. And, placed by hand, that it is already
   -- where it stands on the finished hull, in its units: Hull.Placed.)
-  size: number?, height: number?, placed: boolean?, lamp: number? }
+  size: number?, height: number?, placed: boolean?, lamp: number?,
+  -- (placed by hand: which part of the hull's file it is made for, and whether it is that part's twin)
+  owner: number?, twin: boolean? }
 
 local LAMP_RED, LAMP_GREEN, LAMP_WHITE = Plates.LAMP_RED, Plates.LAMP_GREEN, Plates.LAMP_WHITE
 local BOW, STERN = v(0, 0, 1), v(0, 0, -1)
@@ -3088,6 +3090,97 @@ end
 -- The dishes, the turning sections and the mode parts of a hull
 -- (Hull.Mover), by the dice of each kind, where each fits: for the
 -- detail builder below, whose places and tests ('ctx') they use.
+-- A ring's parts, or a drum's, round a hull's length (Movers' "ring",
+-- "drum"), in the generator's units: a ring a torus 'outer' from the
+-- hull's line on spokes from a slighter one 'inner' from it; a drum a
+-- band 'inner' from it, as long as 'outer' each way, ribbed at its edges.
+-- 'thick' is how thick its tube or band is; 'lights', lights round it.
+function Hull.RingParts(shape: string, inner: number, outer: number, thick: number, lights: boolean): { Bit }
+  local bits: { Bit } = {}
+  local N = 20
+  local function on(radius: number, a: number): vector
+    return v(radius * math.cos(a), radius * math.sin(a), 0)
+  end
+  if shape == "ring" then
+    -- (a true torus on spokes from a slighter one round the hull)
+    table.insert(bits, torus(PLATING, outer, thick * 1.3))
+    table.insert(bits, torus(FRAME, inner, thick * 0.5))
+    for i = 0, 5 do
+      local a = i / 6 * 2 * math.pi
+      table.insert(bits, bar(FRAME, on(inner, a), on(outer - thick, a), thick * 0.5))
+    end
+    if lights then
+      for i = 0, N - 1 do
+        local a = (i + 0.5) / N * 2 * math.pi
+        table.insert(bits, { part = GLOW, center = on(outer + thick * 1.2, a), half = v(thick * 0.25, thick * 0.35, thick * 0.5),
+          turn = v(0, 0, a), bevel = 0.4 })
+      end
+    end
+  else
+    -- (a true band round the hull, ribbed at its edges)
+    local wide = outer
+    table.insert(bits, hoop(PLATING, inner, inner + thick * 2, wide))
+    table.insert(bits, torus(FRAME, inner + thick * 2, thick * 0.45, wide * 0.92))
+    table.insert(bits, torus(FRAME, inner + thick * 2, thick * 0.45, -wide * 0.92))
+    if lights then
+      for i = 0, N - 1, 2 do
+        local a = (i + 0.5) / N * 2 * math.pi
+        table.insert(bits, { part = GLOW, center = on(inner + thick * 2.05, a), half = v(thick * 0.12, thick * 0.6, wide * 0.25),
+          turn = v(0, 0, a), bevel = 0.3 })
+      end
+    end
+  end
+  return bits
+end
+
+-- A spar's parts (Movers' "spar"): a boom 'reach' each way, turning 'h'
+-- over its foot, 'thick' thick, in the generator's units.
+function Hull.SparParts(reach: number, h: number, thick: number): { Bit }
+  return {
+    { part = PATCH, center = v(0, thick * 1.2, 0), half = v(thick * 4, thick * 1.2, thick * 4), bevel = 0.3 },
+    { part = FRAME, center = v(0, h / 2, 0), half = v(thick * 1.4, h / 2, thick * 1.4), bevel = 0.2 },
+    { part = PATCH, center = v(0, h, 0), half = v(thick * 3, thick * 2, thick * 3), bevel = 0.3 },
+    bar(FRAME, v(-reach, h, 0), v(reach, h, 0), thick),
+    { part = PATCH, center = v(reach, h, 0), half = v(thick * 3, thick * 2.2, thick * 2.2), bevel = 0.3 },
+    { part = PATCH, center = v(-reach, h, 0), half = v(thick * 3, thick * 2.2, thick * 2.2), bevel = 0.3 },
+  }
+end
+
+-- A fan of mode vanes (Movers' "vane": opened while the hull's mode
+-- runs), hinged at 'hinge' on a face looking 'out', laid along 'fore'
+-- (aft), standing up 'up': 'count' of them, the first 'long' long and
+-- 'high' high, 'thin' thick, swinging out to 'spread' and a quarter, for
+-- the mode 'mode'. In the generator's units.
+function Hull.VaneSpecs(hinge: vector, out: vector, fore: vector, up: vector, count: number, long: number, high: number, thin: number,
+  spread: number, mode: string?): { MoverSpec }
+  local specs: { MoverSpec } = {}
+  for i = 0, count - 1 do
+    local length = long * (1 - 0.12 * i)
+    local tall = high * (1 - 0.1 * i)
+    local bits: { Bit } = {
+      { part = PLATING, center = v(0, 0, length / 2), half = v(thin, tall / 2, length / 2), bevel = 0.15 },
+      { part = FRAME, center = v(0, tall * 0.42, length * 0.5), half = v(thin * 1.4, tall * 0.06, length * 0.48), bevel = 0.2 },
+      { part = FRAME, center = v(0, 0, thin * 2), half = v(thin * 1.6, tall * 0.5, thin * 2), bevel = 0.2 },
+    }
+    local glow: { Bit } = {
+      { part = GLOW, center = v(0, -tall * 0.1, length * 0.55), half = v(thin * 1.3, tall * 0.08, length * 0.38), bevel = 0.3 },
+    }
+    -- (a hinge post fixed on the hull's face, out to where the fin turns on its end: the fins stand off the
+    -- face one beside another, and each is held to the hull, the owner's, of fins that "float beside the
+    -- hull, instead of rotating away from but attached to it". The post is as long again into the hull,
+    -- where it is not seen, so that it reaches the face whichever side it is on.)
+    local off = thin * (2 + 2.4 * i)
+    local post: { Bit } = {
+      { part = FRAME, center = v(0, 0, thin * 2), half = v(off + thin, tall * 0.42, thin * 1.6), bevel = 0.25 },
+    }
+    local at = hinge + up * (tall * 0.06 * (i - (count - 1) / 2))
+    table.insert(specs, { kind = "vane", at = at, up = up, fore = fore, bits = post, head = bits, glow = glow, headAt = off,
+      open = 0.25 + spread * (i + 1) / count, mode = mode, pace = 1, phase = 0, out = out, size = long, height = high,
+      sections = nil })
+  end
+  return specs
+end
+
 -- An antenna's parts as a moving part (Movers' "antenna"): its design
 -- ("rod", "mast", "multi", "whip", "segmented"), at 'at' on a face
 -- looking 'n', leaning back toward 'd' by 'lean', 'tall' high and its
@@ -3361,46 +3454,19 @@ local function movingParts(detail: Detail, out: { MoverSpec }, emit: (spec: Move
           local middle, r = across(z, band)
           if r > 0 and clearAt(z, band * 2) then
             local inner = r * 1.08
-            local bits: { Bit } = {}
-            local N = 20
-            local function on(radius: number, a: number): vector
-              return v(radius * math.cos(a), radius * math.sin(a), 0)
-            end
+            local bits: { Bit }
+            local outer, wide = 0, 0
             if shape == "ring" then
-              -- (a true torus on spokes from a slighter one round the hull)
-              local outer = inner * rng:Float(1.25, 1.55)
-              local thick = math.max(u * 0.006, (outer - inner) * 0.12)
-              table.insert(bits, torus(PLATING, outer, thick * 1.3))
-              table.insert(bits, torus(FRAME, inner, thick * 0.5))
-              for i = 0, 5 do
-                local a = i / 6 * 2 * math.pi
-                table.insert(bits, bar(FRAME, on(inner, a), on(outer - thick, a), thick * 0.5))
-              end
-              if detail.lights then
-                for i = 0, N - 1 do
-                  local a = (i + 0.5) / N * 2 * math.pi
-                  table.insert(bits, { part = GLOW, center = on(outer + thick * 1.2, a), half = v(thick * 0.25, thick * 0.35, thick * 0.5),
-                    turn = v(0, 0, a), bevel = 0.4 })
-                end
-              end
+              outer = inner * rng:Float(1.25, 1.55)
+              bits = Hull.RingParts("ring", inner, outer, math.max(u * 0.006, (outer - inner) * 0.12), detail.lights == true)
             else
-              -- (a true band round the hull, ribbed at its edges)
-              local wide = band * rng:Float(0.8, 1.6)
-              local thick = math.max(u * 0.005, inner * 0.05)
-              table.insert(bits, hoop(PLATING, inner, inner + thick * 2, wide))
-              table.insert(bits, torus(FRAME, inner + thick * 2, thick * 0.45, wide * 0.92))
-              table.insert(bits, torus(FRAME, inner + thick * 2, thick * 0.45, -wide * 0.92))
-              if detail.lights then
-                for i = 0, N - 1, 2 do
-                  local a = (i + 0.5) / N * 2 * math.pi
-                  table.insert(bits, { part = GLOW, center = on(inner + thick * 2.05, a), half = v(thick * 0.12, thick * 0.6, wide * 0.25),
-                    turn = v(0, 0, a), bevel = 0.3 })
-                end
-              end
+              wide = band * rng:Float(0.8, 1.6)
+              bits = Hull.RingParts("drum", inner, wide, math.max(u * 0.005, inner * 0.05), detail.lights == true)
             end
             -- (right round as it turns, none of it in the hull: else another place along it)
             local spec: MoverSpec = { kind = shape, at = v(0, middle, z), up = UP, fore = BOW, bits = bits, rate = rate, pace = pace,
-              phase = phase }
+              phase = phase, size = inner, height = if shape == "ring" then outer else wide,
+              lamp = if detail.lights then LAMP_WHITE else nil }
             if ctx.sweeps(spec, nil) then
               emit(spec, nil)
               return true
@@ -3437,16 +3503,10 @@ local function movingParts(detail: Detail, out: { MoverSpec }, emit: (spec: Move
             local h = u * rng:Float(0.025, 0.05)
             local thick = math.max(u * 0.004, reach * 0.035)
             if fits(p, n, thick * 4, thick * 4, h) and swept(p, n, h, reach * 1.05) then
-              local bits: { Bit } = {
-                { part = PATCH, center = v(0, thick * 1.2, 0), half = v(thick * 4, thick * 1.2, thick * 4), bevel = 0.3 },
-                { part = FRAME, center = v(0, h / 2, 0), half = v(thick * 1.4, h / 2, thick * 1.4), bevel = 0.2 },
-                { part = PATCH, center = v(0, h, 0), half = v(thick * 3, thick * 2, thick * 3), bevel = 0.3 },
-                bar(FRAME, v(-reach, h, 0), v(reach, h, 0), thick),
-                { part = PATCH, center = v(reach, h, 0), half = v(thick * 3, thick * 2.2, thick * 2.2), bevel = 0.3 },
-                { part = PATCH, center = v(-reach, h, 0), half = v(thick * 3, thick * 2.2, thick * 2.2), bevel = 0.3 },
-              }
+              local bits = Hull.SparParts(reach, h, thick)
               -- (right round as it turns, none of it in the hull: else another place)
-              local spec: MoverSpec = { kind = "spar", at = p, up = n, fore = BOW, bits = bits, rate = rate * 2, pace = pace, phase = phase }
+              local spec: MoverSpec = { kind = "spar", at = p, up = n, fore = BOW, bits = bits, rate = rate * 2, pace = pace, phase = phase,
+                size = reach, height = h }
               if ctx.sweeps(spec, face) then
                 emit(spec, face)
                 return true
@@ -3632,28 +3692,8 @@ local function movingParts(detail: Detail, out: { MoverSpec }, emit: (spec: Move
           end
         end
         if ok then
-          for i = 0, count - 1 do
-            local length = long * (1 - 0.12 * i)
-            local tall = high * (1 - 0.1 * i)
-            local bits: { Bit } = {
-              { part = PLATING, center = v(0, 0, length / 2), half = v(thin, tall / 2, length / 2), bevel = 0.15 },
-              { part = FRAME, center = v(0, tall * 0.42, length * 0.5), half = v(thin * 1.4, tall * 0.06, length * 0.48), bevel = 0.2 },
-              { part = FRAME, center = v(0, 0, thin * 2), half = v(thin * 1.6, tall * 0.5, thin * 2), bevel = 0.2 },
-            }
-            local glow: { Bit } = {
-              { part = GLOW, center = v(0, -tall * 0.1, length * 0.55), half = v(thin * 1.3, tall * 0.08, length * 0.38), bevel = 0.3 },
-            }
-            -- (a hinge post fixed on the hull's face, out to where the fin turns on its end: the fins stand off the
-            -- face one beside another, and each is held to the hull, the owner's, of fins that "float beside the
-            -- hull, instead of rotating away from but attached to it". The post is as long again into the hull,
-            -- where it is not seen, so that it reaches the face whichever side it is on.)
-            local off = thin * (2 + 2.4 * i)
-            local post: { Bit } = {
-              { part = FRAME, center = v(0, 0, thin * 2), half = v(off + thin, tall * 0.42, thin * 1.6), bevel = 0.25 },
-            }
-            local at = hinge + UP * (tall * 0.06 * (i - (count - 1) / 2))
-            emit({ kind = "vane", at = at, up = UP, fore = STERN, bits = post, head = bits, glow = glow, headAt = off,
-              open = 0.25 + spread * (i + 1) / count, mode = detail.mode, pace = 1, phase = 0, out = n }, face)
+          for _, spec in Hull.VaneSpecs(hinge, n, STERN, UP, count, long, high, thin, spread, detail.mode) do
+            emit(spec, face)
           end
           break
         end
@@ -5115,6 +5155,7 @@ do
     local ok, why = Remodel.Write(type, {
       surfaces = made.surfaces :: { { mesh: Mesh, kind: string } }, turrets = made.turrets, launchers = made.launchers,
       engines = made.engines, metres = hull.radius / made.radius, colours = colours,
+      parts = (Hull :: any).PartsOf(type), radius = made.radius,
     }, where)
     if not ok then
       return nil, why
@@ -5852,7 +5893,7 @@ local function moversOf(specs: { MoverSpec }, look: Look, bend: ((p: vector) -> 
       glow = if spec.glow then make(spec.glow, index * 7.31 + 2) else nil,
       at = if spec.placed then spec.at * GROWN * scale else place(spec.at), up = up, fore = fore,
       size = if spec.size then spec.size * GROWN * scale else nil, height = if spec.height then spec.height * GROWN * scale else nil,
-      lamp = spec.lamp,
+      lamp = spec.lamp, owner = spec.owner, twin = spec.twin,
       headAt = if spec.headAt then spec.headAt * GROWN * scale else nil, lean = spec.lean, rate = spec.rate, open = spec.open,
       mode = spec.mode, pace = spec.pace, phase = spec.phase, out = spec.out, design = spec.design, curl = spec.curl,
       toAt = if spec.toAt then place(spec.toAt) else nil, toFore = spec.toFore, toUp = spec.toUp, late = spec.late,
@@ -5962,10 +6003,11 @@ end
 -- it has a twin across the centre line ('mirror').
 
 export type Placed = { kind: string, design: string?, at: { number }, up: { number }, fore: { number }, size: number, height: number,
-  lean: number?, lamp: string?, sections: number?, mirror: boolean? }
+  lean: number?, lamp: string?, sections: number?, mirror: boolean?, rate: number? }
 
 do
-  Hull.PLACEABLE = { dish = true, radar = true, lattice = true, antenna = true } :: { [string]: boolean }
+  Hull.PLACEABLE = { dish = true, radar = true, lattice = true, antenna = true, ring = true, drum = true, spar = true, vane = true }
+    :: { [string]: boolean }
   Hull.PARTS = "resource/hull/parts/"
   -- While true, hulls are built for placing on: none of the generator's
   -- dishes and antennas, and no file's (Hull.Build; the hull browser).
@@ -5987,6 +6029,16 @@ do
         local ok, doc: any = pcall(Json.Decode, buffer.tostring(data))
         if ok and typeof(doc) == "table" and typeof(doc.parts) == "table" then
           found = doc.parts
+        end
+      end
+      -- (none of its own, and drawn from a Blender file that has them: the file's)
+      if found == false then
+        local Remodel = require("@lt/Game/View/Remodel")
+        if Remodel.Has(type) then
+          local read = Remodel.Read(type)
+          if read and read.parts then
+            found = read.parts
+          end
         end
       end
       partsRead[type] = found
@@ -6021,28 +6073,56 @@ do
 
   -- Placed parts as moving parts' specs, for a hull 'radius' long each way
   -- in its own units (Hull.Build's: as drawn, before it is made bigger).
-  function Hull.PlacedSpecs(parts: { Placed }, radius: number): { MoverSpec }
+  function Hull.PlacedSpecs(parts: { Placed }, radius: number, mode: string?): { MoverSpec }
     local unit = radius / GROWN
     local out: { MoverSpec } = {}
-    for _, part in parts do
+    for index, part in parts do
       local at, up, fore = vec(part.at) * unit, vector.normalize(vec(part.up)), vector.normalize(vec(part.fore))
       local size, height = part.size * unit, part.height * unit
-      local spec: MoverSpec
+      local made: { MoverSpec } = {}
       if part.kind == "antenna" then
         local lamp = if part.lamp == "red" then LAMP_RED elseif part.lamp == "white" then LAMP_WHITE else nil
-        spec = Hull.AntennaSpec(part.design or "rod", at, up, fore, size, height, part.lean or 0, lamp, part.sections)
+        table.insert(made, Hull.AntennaSpec(part.design or "rod", at, up, fore, size, height, part.lean or 0, lamp, part.sections))
+      elseif part.kind == "ring" or part.kind == "drum" then
+        -- (round the hull's length: 'size' from its line to the inside, 'height' to the outside or each way along it)
+        local thick = if part.kind == "ring" then math.max(size * 0.012, (height - size) * 0.12) else size * 0.05
+        local spec: MoverSpec = { kind = part.kind, at = at, up = up, fore = fore, bits = Hull.RingParts(part.kind, size, height, thick,
+          part.lamp ~= nil), rate = part.rate or 0.15, pace = 1, phase = 0, size = size, height = height,
+          lamp = if part.lamp then LAMP_WHITE else nil }
+        table.insert(made, spec)
+      elseif part.kind == "spar" then
+        local spec: MoverSpec = { kind = "spar", at = at, up = up, fore = fore,
+          bits = Hull.SparParts(size, height, math.max(size * 0.035, height * 0.08)), rate = part.rate or 0.3, pace = 1, phase = 0,
+          size = size, height = height }
+        table.insert(made, spec)
+      elseif part.kind == "vane" then
+        -- (a fan on a face looking 'up', laid aft along 'fore', standing up the hull)
+        local stand = v(0, 1, 0) - up * up.y
+        stand = if vector.magnitude(stand) > 1e-3 then vector.normalize(stand) else vector.normalize(vector.cross(up, fore))
+        for _, spec in Hull.VaneSpecs(at, up, fore, stand, part.sections or 4, size, height, math.max(height * 0.03, size * 0.006),
+          part.lean or 1.2, mode) do
+          table.insert(made, spec)
+        end
       else
         local base, head = Hull.DishParts(part.kind, size, height)
-        spec = { kind = part.kind, at = at, up = up, fore = fore, bits = base, head = head, headAt = height, pace = 1, phase = 0,
-          size = size, height = height }
+        local spec: MoverSpec = { kind = part.kind, at = at, up = up, fore = fore, bits = base, head = head, headAt = height, pace = 1,
+          phase = 0, size = size, height = height }
+        table.insert(made, spec)
       end
-      spec.placed = true
-      table.insert(out, spec)
-      if part.mirror and math.abs(at.x) > 1e-6 then
-        local m = v(-1, 1, 1)
-        local other = table.clone(spec)
-        other.at, other.up, other.fore = spec.at * m, spec.up * m, spec.fore * m
-        other.phase = 1.3
+      local twins: { MoverSpec } = {}
+      for _, spec in made do
+        spec.placed, spec.owner = true, index
+        table.insert(out, spec)
+        if part.mirror and math.abs(at.x) > 1e-6 then
+          local m = v(-1, 1, 1)
+          local other = table.clone(spec)
+          other.at, other.up, other.fore = spec.at * m, spec.up * m, spec.fore * m
+          other.out = if spec.out then spec.out * m else nil
+          other.phase, other.twin = 1.3, true
+          table.insert(twins, other)
+        end
+      end
+      for _, other in twins do
         table.insert(out, other)
       end
     end
@@ -6051,9 +6131,9 @@ do
 
   -- Placed parts made as moving parts for a hull as built (Hull.Build, as
   -- it is being placed on): in its units, painted as it is.
-  function Hull.PlacedMovers(made: Built, parts: { Placed }): { Mover }
+  function Hull.PlacedMovers(made: Built, parts: { Placed }, mode: string?): { Mover }
     local grow = made.grow or 1
-    return moversOf(Hull.PlacedSpecs(parts, made.radius / grow), made.look or Hull.looks.civil, nil)
+    return moversOf(Hull.PlacedSpecs(parts, made.radius / grow, mode), made.look or Hull.looks.civil, nil)
   end
 
   -- A hull's generator's dishes and antennas, as placed parts (to start
@@ -6078,22 +6158,60 @@ do
     local r = made.radius
     local movers: { Mover } = made.movers or {}
     local used: { [number]: boolean } = {}
+    local mirror = v(-1, 1, 1)
+    local function arr(p: vector): { number }
+      return { p.x, p.y, p.z }
+    end
+    -- (the parts 'like' one, unused: a vane's fan, all on one face about one hinge; else the one)
+    local function group(index: number): { number }
+      local m = movers[index]
+      local out = { index }
+      if m.kind == "vane" and m.out then
+        for other, o in movers do
+          if other ~= index and not used[other] and o.kind == "vane" and o.out and vector.dot(o.out :: vector, m.out :: vector) > 0.99
+            and vector.magnitude(o.at - m.at) < (m.height or 0) * 1.5 then
+            table.insert(out, other)
+          end
+        end
+      end
+      return out
+    end
     for index, m in movers do
       if Hull.PLACEABLE[m.kind] and not used[index] and m.size and m.height then
-        used[index] = true
+        local members = group(index)
+        for _, k in members do
+          used[k] = true
+        end
+        -- (its twin across the centre line, the same: one part, mirrored)
         local twin = false
         if m.at.x > 1e-4 then
           for other, o in movers do
-            if not used[other] and o.kind == m.kind and vector.magnitude(o.at - m.at * v(-1, 1, 1)) < 1e-4 * r then
-              used[other], twin = true, true
+            if not used[other] and o.kind == m.kind and vector.magnitude(o.at - m.at * mirror) < 1e-3 * r then
+              for _, k in group(other) do
+                used[k] = true
+              end
+              twin = true
               break
             end
           end
         end
+        local at, up = m.at, m.up
+        local lean, sections = m.lean, if m.sections then #(m.sections :: { any }) else nil
+        if m.kind == "vane" then
+          -- (a fan: its hinge where its fins stand about, its face's way, how many, and how far out the last opens)
+          local sum = v(0, 0, 0)
+          local most = 0
+          for _, k in members do
+            sum += movers[k].at
+            most = math.max(most, movers[k].open or 0)
+          end
+          at, up = sum / #members, m.out :: vector
+          lean, sections = math.max(most - 0.25, 0.1), #members
+        end
         local lamp = if m.lamp == LAMP_RED then "red" elseif m.lamp == LAMP_WHITE then "white" else nil
-        table.insert(out, { kind = m.kind, design = m.design, at = { m.at.x / r, m.at.y / r, m.at.z / r }, up = { m.up.x, m.up.y, m.up.z },
-          fore = { m.fore.x, m.fore.y, m.fore.z }, size = (m.size :: number) / r, height = (m.height :: number) / r, lean = m.lean,
-          lamp = lamp, sections = if m.sections then #(m.sections :: { any }) else nil, mirror = twin })
+        table.insert(out, { kind = m.kind, design = m.design, at = { at.x / r, at.y / r, at.z / r }, up = arr(up), fore = arr(m.fore),
+          size = (m.size :: number) / r, height = (m.height :: number) / r, lean = lean, lamp = lamp, sections = sections,
+          mirror = twin, rate = if m.kind == "ring" or m.kind == "drum" or m.kind == "spar" then m.rate else nil })
       end
     end
     return out
@@ -6169,7 +6287,8 @@ function Hull.Build(type: string, pirate: boolean?, rank: number?, paint: string
   end
   local radius = design.radius or math.max(size.x, size.y, size.z) / 2
   if specs and placed then
-    for _, spec in Hull.PlacedSpecs(placed, radius) do
+    local ship = Ships.byId[type]
+    for _, spec in Hull.PlacedSpecs(placed, radius, if ship then Hull.MODES[ship.class] else nil) do
       table.insert(specs, spec)
     end
   end

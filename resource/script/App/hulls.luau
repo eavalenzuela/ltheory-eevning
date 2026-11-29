@@ -61,7 +61,8 @@
 --                  again; Left and Right step its seed, P its paint
 --   K              keep this one: its line goes in cache/hulls-kept.txt
 --                  (for a hull found by name, as a line of seeds.txt)
---   T              place dishes and antennas on the hull found by name, by
+--   T              place dishes, antennas, rings, drums, spars and vane fans
+--                  on the hull found by name, by
 --                  mouse (Hull.Placed; resource/hull/parts/<its id>.json):
 --                    Tab          the next kind of part to put down
 --                    left click   on the hull: put one down there, or pick
@@ -69,7 +70,12 @@
 --                    [ and ]      the part picked: smaller, bigger
 --                    , and .      turned about its upright
 --                    Up, Down     an antenna leaning back further or less;
---                                 a dish's head higher or lower
+--                                 a dish's head higher or lower; a ring,
+--                                 drum or spar turning faster or slower; a
+--                                 vane fan opening wider or less
+--                  (a ring or a drum goes round the hull where it is
+--                  clicked along it, sized to the hull there; [ and ] make
+--                  its outside, or a drum's length, bigger or smaller)
 --                    M            with a twin across the centre line, or not
 --                    Delete       taken off
 --                  and the buttons: Open (the file, as saved), Save, Bake
@@ -209,7 +215,13 @@ return AppShell.Create(function(): Widget
   local note = ""           -- what was last kept
   -- Placing parts by hand on the hull found by name (T): nil while not.
   type Edit = { type: string, base: Hull.Built, parts: { Hull.Placed }, chosen: number?, tool: number, version: number,
-    solid: Clearance.Solid, pick: Clearance.Picker, dirty: boolean, dragging: boolean, clear: { boolean }, why: { string } }
+    solid: Clearance.Solid, pick: Clearance.Picker, dirty: boolean, dragging: boolean, clear: { boolean }, why: { string },
+    -- (each placed part's moving parts as drawn, its twin's after its own: moved with the mouse as it is dragged)
+    drawn: { [number]: { Hull.Mover } },
+    -- (Done pressed once with changes not saved: pressed again, they go)
+    discard: boolean,
+    -- (every point of the hull, for how big a ring round it is to be; and the mode its vanes open for)
+    points: { vector }, mode: string? }
   local edit: Edit? = nil
   local startEditing: (name: string) -> ()
   -- Which kinds of surface detail are on (Hull.DETAILS), and as words.
@@ -376,31 +388,28 @@ return AppShell.Create(function(): Widget
       for _, m in generated do
         table.insert(all, m)
       end
-      local made = Hull.PlacedMovers(placing.base, placing.parts)
-      -- (each placed part clear of the hull, or not: its own and its twin's)
+      local made = Hull.PlacedMovers(placing.base, placing.parts, placing.mode)
+      -- (each placed part clear of the hull, or not: all it is made of, its twin's too)
       table.clear(placing.clear)
       table.clear(placing.why)
-      local at = 0
+      table.clear(placing.drawn)
       -- (which part each of 'all' is, of those placed)
       local partOf: { [number]: number } = {}
-      for index, part in placing.parts do
-        local twins = if part.mirror and math.abs(part.at[1]) > 1e-6 then 2 else 1
-        local ok, why = true, ""
-        for _ = 1, twins do
-          at += 1
-          local m = made[at]
-          if m then
-            table.insert(all, m)
-            partOf[#all] = index
-            local report = Clearance.Part(placing.solid, m)
-            if not Clearance.Clear(report) then
-              ok = false
-              why = string.format("%.0f%% in the hull, %.0f%% of its foot off it", 100 * report.inside / math.max(report.asked, 1),
-                100 * report.hanging / math.max(report.under, 1))
-            end
-          end
+      for index in placing.parts do
+        placing.clear[index], placing.why[index] = true, ""
+      end
+      for _, m in made do
+        local index = m.owner or 0
+        table.insert(all, m)
+        partOf[#all] = index
+        placing.drawn[index] = placing.drawn[index] or {}
+        table.insert(placing.drawn[index], m)
+        local report = Clearance.Part(placing.solid, m)
+        if not Clearance.Clear(report) and placing.clear[index] then
+          placing.clear[index] = false
+          placing.why[index] = string.format("%.0f%% in the hull, %.0f%% of its foot off it", 100 * report.inside / math.max(report.asked, 1),
+            100 * report.hanging / math.max(report.under, 1))
         end
-        placing.clear[index], placing.why[index] = ok, why
       end
       -- (and clear of every other moving part, as they all move, its twin among them)
       for _, pair in Clearance.Clashes(all, placing.solid.size * 0.004) do
@@ -919,10 +928,10 @@ return AppShell.Create(function(): Widget
   local TOOLS: { { kind: string, design: string? } } = {
     { kind = "dish" }, { kind = "radar" }, { kind = "lattice" }, { kind = "antenna", design = "rod" },
     { kind = "antenna", design = "mast" }, { kind = "antenna", design = "multi" }, { kind = "antenna", design = "segmented" },
-    { kind = "antenna", design = "whip" },
+    { kind = "antenna", design = "whip" }, { kind = "ring" }, { kind = "drum" }, { kind = "spar" }, { kind = "vane" },
   }
   local function toolName(tool: { kind: string, design: string? }): string
-    return if tool.design then `antenna ({tool.design})` else tool.kind
+    return if tool.design then `antenna ({tool.design})` elseif tool.kind == "vane" then "vane fan" else tool.kind
   end
   local function copyParts(parts: { Hull.Placed }?): { Hull.Placed }
     local out: { Hull.Placed } = {}
@@ -945,8 +954,17 @@ return AppShell.Create(function(): Widget
       note = `{name} has no design to place parts on`
       return
     end
+    local points: { vector } = {}
+    for _, mesh in base.meshes do
+      local vertices = mesh.vertices
+      for index = 0, vertices:Size() - 1, 3 do
+        table.insert(points, vertices:Get(index).p)
+      end
+    end
+    local ship = Ships.byId[name]
     edit = { type = name, base = base, parts = copyParts(Hull.PartsOf(name)), chosen = nil, tool = 1, version = 1,
-      solid = Clearance.Hull(base.meshes), pick = Clearance.Picker(base.meshes), dirty = false, dragging = false, clear = {}, why = {} }
+      solid = Clearance.Hull(base.meshes), pick = Clearance.Picker(base.meshes), dirty = false, dragging = false, clear = {}, why = {},
+      drawn = {}, discard = false, points = points, mode = if ship then Hull.MODES[ship.class] else nil }
     turning = false
     note = `placing on {name}: Tab picks a part, a click puts it down`
   end
@@ -964,6 +982,7 @@ return AppShell.Create(function(): Widget
     local function changed()
       e.version += 1
       e.dirty = true
+      e.discard = false
     end
     -- (the panel)
     local wide = 360
@@ -974,7 +993,7 @@ return AppShell.Create(function(): Widget
     local open = Im.Button("Open", x, y + 50, bw, 28, true, "hulls:open")
     local save = Im.Button("Save", x + (bw + 8), y + 50, bw, 28, e.dirty, "hulls:save")
     local bake = Im.Button("Bake", x + 2 * (bw + 8), y + 50, bw, 28, true, "hulls:bake")
-    local done = Im.Button("Done", x + 3 * (bw + 8), y + 50, bw, 28, true, "hulls:done")
+    local done = Im.Button(if e.discard then "Discard?" else "Done", x + 3 * (bw + 8), y + 50, bw, 28, true, "hulls:done")
     for index, part in e.parts do
       if index > 14 then
         Im.Text(`and {#e.parts - 14} more`, x, y + 88 + 22 * 14, 13, Im.DIM)
@@ -999,10 +1018,14 @@ return AppShell.Create(function(): Widget
       e.parts, e.chosen = Hull.BakeParts(e.type), nil
       changed()
       note = `the generator's dishes and antennas, to place from: {#e.parts}`
+    elseif done and e.dirty and not e.discard then
+      -- (not saved: once more, and the changes go)
+      e.discard = true
+      note = "the changes are not saved: Save them, or Discard? to throw them away"
     elseif done then
       Hull.Forget(e.type)
       edit = nil
-      note = if e.dirty then `stopped placing on {e.type}: not saved` else `stopped placing on {e.type}`
+      note = if e.dirty then `stopped placing on {e.type}: the changes were thrown away` else `stopped placing on {e.type}`
       return
     end
     -- (a mark on each part's foot: green clear, red not; the one picked bigger)
@@ -1049,12 +1072,47 @@ return AppShell.Create(function(): Widget
       end
       return vector.normalize(level)
     end
+    -- A ring or a drum round the hull where it is 'z' along it: on the
+    -- hull's line there, just clear of the farthest of it about that line.
+    local lowZ, highZ = math.huge, -math.huge
+    for _, q in e.points do
+      lowZ, highZ = math.min(lowZ, q.z), math.max(highZ, q.z)
+    end
+    local function round(kind: string, z: number, was: Hull.Placed?): Hull.Placed
+      local band = (highZ - lowZ) * 0.04
+      local low, high = math.huge, -math.huge
+      for _, q in e.points do
+        if math.abs(q.z - z) < band then
+          low, high = math.min(low, q.y), math.max(high, q.y)
+        end
+      end
+      local middle = if low <= high then (low + high) / 2 else 0
+      local reach = 0
+      for _, q in e.points do
+        if math.abs(q.z - z) < band then
+          reach = math.max(reach, vector.magnitude(vector.create(q.x, q.y - middle, 0)))
+        end
+      end
+      local inner = math.max(reach, 0.02 * r) * 1.08
+      -- (as big as it was about its own size, where it is moved)
+      local ratio = if was then was.height / was.size else (if kind == "ring" then 1.4 else band / inner)
+      return { kind = kind, at = { 0, middle / r, z / r }, up = { 0, 1, 0 }, fore = { 0, 0, 1 }, size = inner / r, height = inner * ratio / r,
+        rate = if was then was.rate else 0.15, lamp = if was then was.lamp else "white", mirror = false }
+    end
     if (Im.Pressed() or Mouse_LeftPressed()) and not overPanel and cursor.y > 160 then
       local p, n = onHull()
       if p then
         -- (on a part's foot, or its twin's: picked up; else a new one put down)
         local near, best = nil :: number?, math.huge
         for index, part in e.parts do
+          if part.kind == "ring" or part.kind == "drum" then
+            -- (a ring round the hull: anywhere about it along the hull)
+            local d = math.abs(p.z - part.at[3] * r)
+            if d < 0.04 * r and d < best then
+              near, best = index, d
+            end
+            continue
+          end
           local reach = math.max(0.035 * r, part.size * r * 1.2)
           for _, foot in { vec(part.at) * r, vec(part.at) * r * vector.create(-1, 1, 1) } do
             local d = vector.magnitude(foot - p)
@@ -1067,12 +1125,27 @@ return AppShell.Create(function(): Widget
           e.chosen = near
         else
           local tool = TOOLS[e.tool]
-          local dish = tool.kind ~= "antenna"
-          local size = if dish then 0.045 else 0.08
-          local part: Hull.Placed = { kind = tool.kind, design = tool.design, at = arr(p / r), up = arr(n), fore = arr(along(n)),
-            size = size, height = if dish then size * 0.9 else size * 0.03, lean = if dish then nil else math.pi / 6,
-            lamp = if dish then nil else "white", sections = if tool.design == "segmented" then 4 else nil,
-            mirror = math.abs(p.x) > (if dish then 1.3 * size else 0.01) * r }
+          local part: Hull.Placed
+          if tool.kind == "ring" or tool.kind == "drum" then
+            part = round(tool.kind, p.z, nil)
+          elseif tool.kind == "spar" then
+            part = { kind = "spar", at = arr(p / r), up = arr(n), fore = arr(along(n)), size = 0.08, height = 0.025, rate = 0.3,
+              mirror = math.abs(p.x) > 0.1 * r }
+          elseif tool.kind == "vane" then
+            -- (a fan, laid aft along its face)
+            part = { kind = "vane", at = arr(p / r), up = arr(n), fore = arr(along(n, vector.create(0, 0, -1))), size = 0.15, height = 0.07,
+              sections = 4, lean = 1.2, mirror = math.abs(p.x) > 0.01 * r }
+            if e.mode == nil then
+              note = "a vane fan opens only while its hull's mode runs, and this hull's class runs none"
+            end
+          else
+            local dish = tool.kind ~= "antenna"
+            local size = if dish then 0.045 else 0.08
+            part = { kind = tool.kind, design = tool.design, at = arr(p / r), up = arr(n), fore = arr(along(n)),
+              size = size, height = if dish then size * 0.9 else size * 0.03, lean = if dish then nil else math.pi / 6,
+              lamp = if dish then nil else "white", sections = if tool.design == "segmented" then 4 else nil,
+              mirror = math.abs(p.x) > (if dish then 1.3 * size else 0.01) * r }
+          end
           table.insert(e.parts, part)
           e.chosen = #e.parts
           changed()
@@ -1088,12 +1161,27 @@ return AppShell.Create(function(): Widget
         local p, n = onHull()
         if p and vector.magnitude(p - vec(chosen.at) * r) > 1e-4 * r then
           -- (on the side the drag began on: a twin's drag moves the part across)
-          chosen.at, chosen.up, chosen.fore = arr(p / r), arr(n), arr(along(n, vec(chosen.fore)))
-          chosen.mirror = chosen.mirror and math.abs(p.x) > 0.01 * r
+          local fore = along(n, vec(chosen.fore))
+          if chosen.kind == "ring" or chosen.kind == "drum" then
+            -- (along the hull, sized to it where it is)
+            local moved = round(chosen.kind, p.z, chosen)
+            chosen.at, chosen.size, chosen.height = moved.at, moved.size, moved.height
+            p, n, fore = vec(chosen.at) * r, vector.create(0, 1, 0), vector.create(0, 0, 1)
+          else
+            chosen.at, chosen.up, chosen.fore = arr(p / r), arr(n), arr(fore)
+            chosen.mirror = chosen.mirror and math.abs(p.x) > 0.01 * r
+          end
           e.dirty = true
-          local at = screen(p)
-          if at then
-            Im.Fill(at.x - 6, at.y - 6, 12, 12, vector.create(1, 1, 1), 0.8)
+          e.discard = false
+          -- (drawn where it is dragged to as it goes, and its twin across from it: each is posed from these every frame)
+          local m = vector.create(-1, 1, 1)
+          -- (a vane fan is drawn again when it is let go)
+          local drawn: { Hull.Mover } = if chosen.kind == "vane" then {} else e.drawn[e.chosen :: number] or {}
+          for k, mover in drawn do
+            local twin = k == 2
+            mover.at = if twin then p * m else p
+            mover.up = if twin then n * m else n
+            mover.fore = if twin then fore * m else fore
           end
         end
       else
@@ -1107,8 +1195,13 @@ return AppShell.Create(function(): Widget
     end
     if chosen and not e.dragging then
       local function by(k: number)
-        chosen.size *= k
-        chosen.height *= k
+        if chosen.kind == "ring" or chosen.kind == "drum" then
+          -- (a ring's inside stays clear of the hull: only its outside, or a drum's length)
+          chosen.height = math.max(chosen.height * k, chosen.size * (if chosen.kind == "ring" then 1.1 else 0.02))
+        else
+          chosen.size *= k
+          chosen.height *= k
+        end
         changed()
       end
       if Key_Pressed(Key_RBracket()) then by(1.1) end
@@ -1124,6 +1217,11 @@ return AppShell.Create(function(): Widget
       if tip ~= 0 then
         if chosen.kind == "antenna" then
           chosen.lean = math.clamp((chosen.lean or 0) + tip * math.pi / 36, 0, math.pi / 2)
+        elseif chosen.kind == "ring" or chosen.kind == "drum" or chosen.kind == "spar" then
+          -- (faster or slower round, and the other way past still)
+          chosen.rate = (chosen.rate or 0.15) + tip * 0.05
+        elseif chosen.kind == "vane" then
+          chosen.lean = math.clamp((chosen.lean or 1.2) + tip * 0.1, 0.2, 2.4)
         else
           chosen.height *= if tip > 0 then 1.1 else 1 / 1.1
         end
@@ -1182,7 +1280,8 @@ return AppShell.Create(function(): Widget
       local foot = w.pos.y + w.size.y - 54
       if edit then
         Im.Text("Tab: the part a click puts down      click: put one down, or pick one up; drag it over the hull      [ / ]: size      , .: turn it"
-          .. "      Up / Down: an antenna's lean, a dish's height      M: its twin      Delete: take it off", x, foot, 15, Im.DIM)
+          .. "      Up / Down: an antenna's lean, a dish's height, a ring's turn, a fan's spread      M: its twin      Delete: take it off",
+          x, foot, 15, Im.DIM)
         Im.Text("right-drag turns the view, the wheel moves in and out", x, foot + 22, 15, Im.DIM)
       else
       Im.Text("Left / Right: seed      Down / Up: ten seeds      R: random      B: broad only      [ / ]: size      S: style      A: sides alike or not      P: paint      F: as a ship      1-9: detail      , .: its seed      M: fins symmetric      W C E O: warp, scan, ewar, mode      G: small craft      K: keep      X: export      Space: turn",
