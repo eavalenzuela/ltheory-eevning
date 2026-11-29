@@ -9,7 +9,8 @@ every hull a pilot can own (docs/ships/<id>.jpg).
 The pictures are the viewer's (App/viewer.luau, Viewer.Ship: the bow
 quarter, in the faction's livery), in the Cel V2 look, cut to 4:3 about
 the hull and made small. The page is Tool/shiplist's: its "Final asset"
-column is kept from the page as it was. Nothing opens on the desktop.
+column is each ship's 'final' in resource/hull/ships/<id>.json. Nothing
+opens on the desktop.
 """
 import os
 import subprocess

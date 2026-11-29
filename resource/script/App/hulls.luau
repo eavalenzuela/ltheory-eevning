@@ -92,6 +92,9 @@
 --                  Done. Each part is green where it keeps clear of the
 --                  hull through all it does and stands on it, red where not
 --                  (Game/View/Clearance)
+--   Y              the hull found by name a final asset, or not: its
+--                  file's 'final' ("Yes"), and docs/ships.md made again
+--                  with it (Tool/ShipPage)
 --   L              read the hull found by name from its files again (its
 --                  .glb and its parts): done by itself, too, every two
 --                  seconds or so, when either has changed on disk
@@ -122,6 +125,7 @@ local Im = require("@lt/Game/UI/Im")
 local SceneView = require("@lt/SceneView")
 local Ships = require("@lt/Core/Data/Ships")
 local Theme = require("@lt/Game/UI/Theme")
+local ShipPage = require("@lt/Tool/ShipPage")
 
 -- How big a hull is drawn, whatever it is.
 local RADIUS = 1000
@@ -1451,6 +1455,14 @@ return AppShell.Create(function(): Widget
       if fitted ~= "" then
         Im.Text(fitted, x, y + 64, 16, if string.find(fitted, "no room", 1, true) then Im.WARN else Im.TEXT)
       end
+      -- (the hull found by name: a final asset, or not yet)
+      local shownName = listed
+      if shownName then
+        local doc = Hull.Ship(shownName.name)
+        local final = if doc and typeof(doc.final) == "string" then doc.final else nil
+        Im.Text(if final then `{shownName.name}: final asset ({final})` else `{shownName.name}: not yet final (Y)`, x + 520, y, 16,
+          if final then Im.ACCENT else Im.DIM)
+      end
       local on: { string } = {}
       for index, kind in Hull.DETAILS do
         local own = detailSeeds[kind] or 0
@@ -1481,7 +1493,7 @@ return AppShell.Create(function(): Widget
           x, foot, 15, Im.DIM)
         Im.Text("right-drag turns the view, the wheel moves in and out", x, foot + 22, 15, Im.DIM)
       else
-      Im.Text("L: read again      Left / Right: seed      Down / Up: ten seeds      R: random      B: broad only      [ / ]: size      S: style      A: sides alike or not      P: paint      F: as a ship      1-9: detail      , .: its seed      M: fins symmetric      W C E O: warp, scan, ewar, mode      G: small craft      K: keep      X: export      Space: turn",
+      Im.Text("Y: final      L: read again      Left / Right: seed      Down / Up: ten seeds      R: random      B: broad only      [ / ]: size      S: style      A: sides alike or not      P: paint      F: as a ship      1-9: detail      , .: its seed      M: fins symmetric      W C E O: warp, scan, ewar, mode      G: small craft      K: keep      X: export      Space: turn",
         x, foot, 15, Im.DIM)
       Im.Text("right-drag turns it, the wheel moves in and out", x, foot + 22, 15, Im.DIM)
       end
@@ -1567,37 +1579,55 @@ return AppShell.Create(function(): Widget
           end
         end
         -- (the hull found by name's files: read again where they have changed, or on L)
-      local listedNow = listed
-      if listedNow then
-        filesLooked += FrameTimer_Get()
-        local forced = Key_Pressed(Key_L())
-        if forced or filesLooked > 2 then
-          filesLooked = 0
-          local words: { string } = { listedNow.name }
-          for _, path in { `resource/model/hulls/{listedNow.name}.glb`, `{Hull.SHIPS}{listedNow.name}.json` } do
-            local data = Host.ReadFile(path)
-            if data then
-              -- (its length and a sum of some of its bytes: enough to tell it has changed)
-              local sum = 0
-              local long = buffer.len(data)
-              for at = 0, long - 1, math.max(1, long // 4096) do
-                sum = (sum * 31 + buffer.readu8(data, at)) % 2147483647
+        local listedNow = listed
+        if listedNow then
+          filesLooked += FrameTimer_Get()
+          local forced = Key_Pressed(Key_L())
+          if forced or filesLooked > 2 then
+            filesLooked = 0
+            local words: { string } = { listedNow.name }
+            for _, path in { `resource/model/hulls/{listedNow.name}.glb`, `{Hull.SHIPS}{listedNow.name}.json` } do
+              local data = Host.ReadFile(path)
+              if data then
+                -- (its length and a sum of some of its bytes: enough to tell it has changed)
+                local sum = 0
+                local long = buffer.len(data)
+                for at = 0, long - 1, math.max(1, long // 4096) do
+                  sum = (sum * 31 + buffer.readu8(data, at)) % 2147483647
+                end
+                table.insert(words, `{long}:{sum}`)
+              else
+                table.insert(words, "none")
               end
-              table.insert(words, `{long}:{sum}`)
-            else
-              table.insert(words, "none")
             end
+            local now = table.concat(words, " ")
+            if forced or (filesWere ~= "" and now ~= filesWere and string.sub(filesWere, 1, #listedNow.name) == listedNow.name) then
+              Hull.Reload(listedNow.name)
+              key = ""
+              note = `read {listedNow.name} from its files again`
+            end
+            filesWere = now
           end
-          local now = table.concat(words, " ")
-          if forced or (filesWere ~= "" and now ~= filesWere and string.sub(filesWere, 1, #listedNow.name) == listedNow.name) then
-            Hull.Reload(listedNow.name)
-            key = ""
-            note = `read {listedNow.name} from its files again`
-          end
-          filesWere = now
         end
-      end
-      if Key_Pressed(Key_T()) then
+        -- (the hull found by name a final asset, or not: its file, and the ship list made again)
+        if Key_Pressed(Key_Y()) then
+          local was = listed
+          if was then
+            local doc = Hull.Ship(was.name)
+            local final = if doc and doc.final then false else "Yes"
+            local path, why = Hull.SaveShip(was.name, { final = final })
+            if path then
+              ShipPage.Write()
+              note = if final then `{was.name} is a final asset (docs/ships.md made again)`
+                else `{was.name} is not a final asset (docs/ships.md made again)`
+            else
+              note = `could not mark {was.name}: {tostring(why)}`
+            end
+          else
+            note = "find a hull by name (the search box) to mark it a final asset"
+          end
+        end
+        if Key_Pressed(Key_T()) then
           local was = listed
           if was then
             startEditing(was.name)

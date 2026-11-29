@@ -3,8 +3,8 @@
 Every hull a pilot can own: its picture, name, kind, role, bonuses and faction. Made from the game's own data by
 `script/shiplist` (the pictures by the viewer, in each faction's livery and the Cel V2 look); run it again after
 changing a hull, its description (`Core/Data/ShipNotes`) or its bonuses (`Core/Data/HullBonuses`). The **Final asset**
-column is filled in by hand as a ship's design is made final ("yes", a date, a note): what is written there is kept when
-the page is made again.
+column is each ship's `final` in its file, `resource/hull/ships/<id>.json` ("Yes", a date, a note): press Y on the hull in
+the hull browser (`bin/launch hulls`), which makes this page again, or set it in the file and run `script/shiplist page`.
 
 
 ## Vessari
