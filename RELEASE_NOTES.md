@@ -6,6 +6,11 @@ release" and the ones under it as "Before that": write a release's
 section before publishing it. A section is a line beginning `## ` and
 the lines beginning `- ` under it.
 
+## Craft in their carrier's colours, launched from its side
+
+- Drones, fighters, bombers and variable frames now wear the paint and design of the ship that launched them, or their builders' livery if it has none.
+- They are launched from the side of their ship, clear of its hull, port and starboard by turns, going as it goes. A carrier's fighters used to appear inside it.
+
 ## Variable frames: fighters that transform
 
 - A new kind of carrier craft, the Variable Frame: it flies out as a fighter and changes into a mech when it closes with what it fights. As a mech it is harder to see and to hit. It dashes across its target's line of fire, circles it near and far, leans into each push with its thrusters swivelling, and holds its gun in both hands on its target, firing swarm missiles from its pack as well. Recalled, it changes back to a fighter and flies home.

@@ -357,6 +357,22 @@ suite:Case("a Fighter Pylon sends its Trident at the target, takes it back when 
     end
   end
   t.eq({ trident() == nil, pylon.rounds, pylon.charge } :: { any }, { true, 1, "drone.trident" } :: { any })
+  -- (and the pylon done with its cycle: a Trident put out at the hull, not inside it, is home before that, 2026-11-28)
+  local function running(): boolean
+    for _, run in a.me.vitals.running do
+      if run.item == pylon.id then
+        return true
+      end
+    end
+    return false
+  end
+  for _ = 1, 30 do
+    if not running() then
+      break
+    end
+    Core.Step(a.game)
+  end
+  t.eq(running(), false)
   -- Out again, and shot down: the pylon is empty, and stays so out here.
   order(t, a, { kind = "ActivateModule", actor = 0, item = pylon.id, target = a.foe.id })
   for _ = 1, 3 do

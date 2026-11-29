@@ -550,6 +550,14 @@ suite:Case("a variable frame takes Variable Frames to launch, carries a gun and 
   t.eq(#out, 4)
   local frame = out[1]
   t.eq(state.ships[frame.ship].type, "drone.hull.frame")
+  -- (each put out clear of the carrier's hull, not inside it, port and starboard by turns)
+  local sides = 0
+  for _, each in out do
+    local craft = state.balls[each.ship]
+    t.ok(Space.Distance(craft :: any, me :: any) > me.radius, "a frame was put out inside its carrier")
+    sides += if (craft.x - me.x) > 0 then 1 else -1
+  end
+  t.eq(sides, 0, "all to one side of the carrier")
   -- (its gun and its pack, the pack loaded, and no more missiles than it carries out)
   local fitted: { [string]: boolean } = {}
   for _, item in Items.Fitted(state, frame.ship) do

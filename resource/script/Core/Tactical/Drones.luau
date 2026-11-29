@@ -60,6 +60,10 @@ export type Event = { [string]: any }
 -- How near its owner a drone has to be to be taken aboard when the
 -- owner docks or warps, m. Farther off, it is lost.
 Drones.SCOOP = 2500
+-- How far clear of its ship's hull a drone is put out, m, and how fast
+-- it is pushed away from it, m/s (mine).
+local LAUNCH_CLEAR, LAUNCH_PUSH = 40, 60
+
 -- How far off a drone orbits what it is fighting, and its owner.
 local FIGHT, STATION = 800, 600
 
@@ -286,8 +290,29 @@ function Drones.Put(state: State.State, ship: State.Ship, ball: State.Ball, type
   -- (a drone before it is launched, so that what it is counts in how it leaves: a Trident's bonus, Tactical/Vitals)
   state.drones[drone.id] = { ship = drone.id, owner = ship.id, type = type.id, target = target or 0, returning = false, near = true,
     pylon = pylon }
-  local launched = Space.Launch(state, drone, ball.system, ball.x + 150 * math.cos(n * 2.4), ball.y + 60,
-    ball.z + 150 * math.sin(n * 2.4))
+  -- (out of its ship's side, clear of its hull, not out of its middle: a
+  -- carrier's fighters were put out inside it, a kilometre deep. Port and
+  -- starboard by turns, spread along its length, a little above, going as
+  -- it goes and pushed out from it. Its length is the way it is going;
+  -- at rest, any way. The owner, 2026-11-28: launching "from the hull".)
+  local speed = math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy + ball.vz * ball.vz)
+  local hx, hy, hz = if speed > 1 then ball.vx / speed else 0, if speed > 1 then ball.vy / speed else 0, if speed > 1 then ball.vz / speed else 1
+  -- (its side: square to its length and to the world's up)
+  local sx, sz = -hz, hx
+  local across = math.sqrt(sx * sx + sz * sz)
+  if across < 1e-3 then
+    sx, sz, across = 1, 0, 1
+  end
+  sx, sz = sx / across, sz / across
+  local side = if n % 2 == 0 then 1 else -1
+  local out = ball.radius + LAUNCH_CLEAR
+  local along = ((n // 2) % 5 - 2) * ball.radius * 0.18
+  local launched = Space.Launch(state, drone, ball.system, ball.x + sx * side * out + hx * along, ball.y + hy * along + LAUNCH_CLEAR * 0.3,
+    ball.z + sz * side * out + hz * along)
+  -- (a sentry stays where it is put)
+  if not type.sentry then
+    launched.vx, launched.vy, launched.vz = ball.vx + sx * side * LAUNCH_PUSH, ball.vy, ball.vz + sz * side * LAUNCH_PUSH
+  end
   table.insert(state.droneIds, drone.id)
   table.insert(events, { kind = "BallAdded", ball = launched.id })
   table.insert(events, { kind = "DroneLaunched", owner = ship.id, drone = drone.id })

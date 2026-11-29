@@ -2496,7 +2496,24 @@ function Scene.Sync(scene: Scene, session: Session.Session)
     local existing: Object? = scene.proxies[id]
     -- (a ship painted where it stays in space, in a tower's field, is
     -- drawn again in its new paint: the owner, 2026-11-27)
-    local painted = `{state.ships[id].paint or ""}:{state.ships[id].design or ""}`
+    -- (a drone, a fighter or a variable frame is in the paint of the ship
+    -- that launched it: the owner, 2026-11-28, frames "painted" as their
+    -- owners' are)
+    local flown = state.ships[id]
+    local launched = state.drones[id]
+    local mother = if launched then state.ships[launched.owner] else nil
+    local paintOf, figureOf = flown.paint, flown.design
+    if paintOf == nil and mother then
+      paintOf, figureOf = mother.paint, mother.design
+      -- (and an unpainted one's in the livery of whoever built it, as it is drawn: a carrier of the pilot's own)
+      if paintOf == nil then
+        local hull = Ships.byId[mother.type]
+        if hull then
+          paintOf, figureOf = Paints.Dress(hull.lineage, false)
+        end
+      end
+    end
+    local painted = `{paintOf or ""}:{figureOf or ""}`
     if shown and existing and scene.painted[id] ~= painted then
       dropArms(scene, id)
       Object_Delete(existing)
@@ -2512,7 +2529,7 @@ function Scene.Sync(scene: Scene, session: Session.Session)
         -- (a pirate's is in the pirates' paint, and a veteran's or a captain's in their own)
         local theirs = state.ships[id].owner == "pirates"
         -- (and one nobody has painted is in its faction's livery, or its police's: Paints.Dress)
-        local paint, figure = state.ships[id].paint, state.ships[id].design
+        local paint, figure = paintOf, figureOf
         scene.painted[id] = painted
         -- (a ship, that is: a battery or a store that stands where it was put is as it was built)
         if paint == nil and Scene.LIVERIES and not theirs and string.sub(state.ships[id].type, 1, 6) ~= "works." then
