@@ -61,6 +61,22 @@
 --                  again; Left and Right step its seed, P its paint
 --   K              keep this one: its line goes in cache/hulls-kept.txt
 --                  (for a hull found by name, as a line of seeds.txt)
+--   T              place dishes and antennas on the hull found by name, by
+--                  mouse (Hull.Placed; resource/hull/parts/<its id>.json):
+--                    Tab          the next kind of part to put down
+--                    left click   on the hull: put one down there, or pick
+--                                 up the one there; drag it over the hull
+--                    [ and ]      the part picked: smaller, bigger
+--                    , and .      turned about its upright
+--                    Up, Down     an antenna leaning back further or less;
+--                                 a dish's head higher or lower
+--                    M            with a twin across the centre line, or not
+--                    Delete       taken off
+--                  and the buttons: Open (the file, as saved), Save, Bake
+--                  (the generator's dishes and antennas, to start from) and
+--                  Done. Each part is green where it keeps clear of the
+--                  hull through all it does and stands on it, red where not
+--                  (Game/View/Clearance)
 --   X              export the hull found by name, as the game draws it,
 --                  for Blender: cache/hulls-export/<its id>.glb (Game/
 --                  View/Remodel says what is in it). Put back in
@@ -74,6 +90,7 @@
 -- same draws through Game/View/Hull (Hull.Grown).
 
 local AppShell = require("@lt/AppShell")
+local Clearance = require("@lt/Game/View/Clearance")
 local Colors = require("@lt/Colors")
 local Arms = require("@lt/Game/View/Arms")
 local Components = require("@lt/Widget/Components")
@@ -190,6 +207,11 @@ return AppShell.Create(function(): Widget
   local plain = false       -- nothing written over the picture (a script's sheet)
   local broad = false       -- only broad hulls are stepped to
   local note = ""           -- what was last kept
+  -- Placing parts by hand on the hull found by name (T): nil while not.
+  type Edit = { type: string, base: Hull.Built, parts: { Hull.Placed }, chosen: number?, tool: number, version: number,
+    solid: Clearance.Solid, pick: Clearance.Picker, dirty: boolean, dragging: boolean, clear: { boolean }, why: { string } }
+  local edit: Edit? = nil
+  local startEditing: (name: string) -> ()
   -- Which kinds of surface detail are on (Hull.DETAILS), and as words.
   local detail: { [string]: boolean } = {}
   -- And each kind's own seed (0: the hull's own), and the kind the
@@ -285,7 +307,7 @@ return AppShell.Create(function(): Widget
   end
 
   local function show()
-    local now = `{seed}:{size}:{paint}:{style}:{asym}:{class}:{detailWords()}:{craft}`
+    local now = `{seed}:{size}:{paint}:{style}:{asym}:{class}:{detailWords()}:{craft}:{if edit then edit.version else -1}`
     if now == key then
       return
     end
@@ -342,6 +364,58 @@ return AppShell.Create(function(): Widget
         model = models[plain] or make()
         models[plain] = model
       end
+    end
+    -- (being placed on: the hull as the game builds it, without its dishes
+    -- and antennas, and those placed so far)
+    local placing = edit
+    if placing then
+      built = placing.base
+      model = placing.base.model
+      local all: { Hull.Mover } = {}
+      local generated: { Hull.Mover } = placing.base.movers or {}
+      for _, m in generated do
+        table.insert(all, m)
+      end
+      local made = Hull.PlacedMovers(placing.base, placing.parts)
+      -- (each placed part clear of the hull, or not: its own and its twin's)
+      table.clear(placing.clear)
+      table.clear(placing.why)
+      local at = 0
+      -- (which part each of 'all' is, of those placed)
+      local partOf: { [number]: number } = {}
+      for index, part in placing.parts do
+        local twins = if part.mirror and math.abs(part.at[1]) > 1e-6 then 2 else 1
+        local ok, why = true, ""
+        for _ = 1, twins do
+          at += 1
+          local m = made[at]
+          if m then
+            table.insert(all, m)
+            partOf[#all] = index
+            local report = Clearance.Part(placing.solid, m)
+            if not Clearance.Clear(report) then
+              ok = false
+              why = string.format("%.0f%% in the hull, %.0f%% of its foot off it", 100 * report.inside / math.max(report.asked, 1),
+                100 * report.hanging / math.max(report.under, 1))
+            end
+          end
+        end
+        placing.clear[index], placing.why[index] = ok, why
+      end
+      -- (and clear of every other moving part, as they all move, its twin among them)
+      for _, pair in Clearance.Clashes(all, placing.solid.size * 0.004) do
+        for side = 1, 2 do
+          local index = partOf[pair[side]]
+          if index and placing.clear[index] then
+            local other = pair[3 - side]
+            local with = partOf[other]
+            placing.clear[index] = false
+            placing.why[index] = if with == index then "meets its twin"
+              elseif with then `meets part {with}` else `meets the hull's {all[other].kind}`
+          end
+        end
+      end
+      movers = all
     end
     took = math.floor((os.clock() - started) * 1000)
     local bound = Renderable_GetBound(model)
@@ -571,6 +645,72 @@ return AppShell.Create(function(): Widget
   end
 
   _G.Hulls = {
+    -- Place parts on a hull of the game by name (T), as a person does with
+    -- the mouse; 'what' then: "bake", "save", "open", "done", or "tool N"
+    -- for the kind of part a click puts down. The parts as words: each
+    -- kind, and whether it is clear.
+    Edit = function(name: string?): boolean
+      if name then
+        startEditing(name)
+      end
+      return edit ~= nil
+    end,
+    EditDo = function(what: string)
+      local e = edit
+      if e == nil then
+        return
+      end
+      if what == "bake" then
+        e.parts, e.chosen = Hull.BakeParts(e.type), nil
+        e.version += 1
+        e.dirty = true
+      elseif what == "save" then
+        Hull.SaveParts(e.type, e.parts)
+        e.dirty = false
+      elseif what == "open" then
+        Hull.Forget(e.type)
+        e.parts, e.dirty = {}, false
+        local had: { Hull.Placed } = Hull.PartsOf(e.type) or {}
+        for _, part in had do
+          table.insert(e.parts, part)
+        end
+        e.version += 1
+      elseif what == "done" then
+        Hull.Forget(e.type)
+        edit = nil
+      else
+        local n = tonumber(string.match(what, "^tool (%d+)$") or "")
+        if n then
+          e.tool = n
+        end
+      end
+    end,
+    -- What a click at (x, y) in the window's pixels is on: where on the
+    -- hull, in its units (nothing, if it is on none).
+    Pick = function(x: number, y: number): string
+      local e = edit
+      if e == nil then
+        return "not placing"
+      end
+      local ray = Camera_GetRay(camera, vector.create(x, y, 0))
+      local from = Ray_GetPoint(ray, 0)
+      local way = vector.normalize(Ray_GetPoint(ray, 1) - from)
+      local t, p, n = e.pick((from - placed.at) / placed.unit, way)
+      return string.format("from (%.1f %.1f %.1f) way (%.2f %.2f %.2f) placed (%.1f %.1f %.1f) unit %.2f: %s", from.x, from.y, from.z,
+        way.x, way.y, way.z, placed.at.x, placed.at.y, placed.at.z, placed.unit,
+        if t then string.format("hit (%.3f %.3f %.3f) looking (%.2f %.2f %.2f)", p.x, p.y, p.z, n.x, n.y, n.z) else "missed")
+    end,
+    Placing = function(): string
+      local e = edit
+      if e == nil then
+        return "not placing"
+      end
+      local words: { string } = {}
+      for index, part in e.parts do
+        table.insert(words, `{index}:{part.design or part.kind}{if part.mirror then "+twin" else ""}:{if e.clear[index] == false then "RED" else "ok"}`)
+      end
+      return `{#e.parts} parts{if e.dirty then " (not saved)" else ""}: ` .. table.concat(words, " ")
+    end,
     -- Show a hull, still, from the bow quarter: its seed, its size (1 to
     -- 8), its paint's name, the name of a class to show it as a ship of
     -- (or nil), its style's name (the generator's own, if not said), and
@@ -774,6 +914,233 @@ return AppShell.Create(function(): Widget
     end,
   }
 
+  -- Placing dishes and antennas by hand (T): the kinds of part put down,
+  -- in the order Tab goes through them.
+  local TOOLS: { { kind: string, design: string? } } = {
+    { kind = "dish" }, { kind = "radar" }, { kind = "lattice" }, { kind = "antenna", design = "rod" },
+    { kind = "antenna", design = "mast" }, { kind = "antenna", design = "multi" }, { kind = "antenna", design = "segmented" },
+    { kind = "antenna", design = "whip" },
+  }
+  local function toolName(tool: { kind: string, design: string? }): string
+    return if tool.design then `antenna ({tool.design})` else tool.kind
+  end
+  local function copyParts(parts: { Hull.Placed }?): { Hull.Placed }
+    local out: { Hull.Placed } = {}
+    local from: { Hull.Placed } = parts or {}
+    for _, part in from do
+      local one = table.clone(part)
+      one.at, one.up, one.fore = table.clone(part.at), table.clone(part.up), table.clone(part.fore)
+      table.insert(out, one)
+    end
+    return out
+  end
+  -- Begin placing on a hull: as the game builds it, less its dishes and
+  -- antennas, with those its file has (none, if it has none).
+  startEditing = function(name: string)
+    Hull.Forget(name)
+    Hull.editing = true
+    local base = Hull.Build(name)
+    Hull.editing = false
+    if base == nil then
+      note = `{name} has no design to place parts on`
+      return
+    end
+    edit = { type = name, base = base, parts = copyParts(Hull.PartsOf(name)), chosen = nil, tool = 1, version = 1,
+      solid = Clearance.Hull(base.meshes), pick = Clearance.Picker(base.meshes), dirty = false, dragging = false, clear = {}, why = {} }
+    turning = false
+    note = `placing on {name}: Tab picks a part, a click puts it down`
+  end
+
+  -- A frame of placing: the panel, the marks on the parts, the mouse and
+  -- the keys. 'x', 'y' is where the panel goes, in the interface's units.
+  local function placing(e: Edit, x: number, y: number)
+    local r = e.base.radius
+    local function vec(t: { number }): vector
+      return vector.create(t[1], t[2], t[3])
+    end
+    local function arr(p: vector): { number }
+      return { p.x, p.y, p.z }
+    end
+    local function changed()
+      e.version += 1
+      e.dirty = true
+    end
+    -- (the panel)
+    local wide = 360
+    Im.Fill(x - 8, y - 8, wide + 16, 150 + 22 * math.min(#e.parts, 14), vector.create(0, 0, 0), 0.55)
+    Im.Text(`PLACING ON {string.upper(e.type)}{if e.dirty then "  (not saved)" else ""}`, x, y, 16, Im.ACCENT)
+    Im.Text(`Tab: {toolName(TOOLS[e.tool])}`, x, y + 24, 15, Im.TEXT)
+    local bw = (wide - 24) / 4
+    local open = Im.Button("Open", x, y + 50, bw, 28, true, "hulls:open")
+    local save = Im.Button("Save", x + (bw + 8), y + 50, bw, 28, e.dirty, "hulls:save")
+    local bake = Im.Button("Bake", x + 2 * (bw + 8), y + 50, bw, 28, true, "hulls:bake")
+    local done = Im.Button("Done", x + 3 * (bw + 8), y + 50, bw, 28, true, "hulls:done")
+    for index, part in e.parts do
+      if index > 14 then
+        Im.Text(`and {#e.parts - 14} more`, x, y + 88 + 22 * 14, 13, Im.DIM)
+        break
+      end
+      local name = if part.design then `antenna ({part.design})` else part.kind
+      local ok = e.clear[index] ~= false
+      local line = `{if index == e.chosen then ">" else " "} {index}  {name}{if part.mirror then "  + twin" else ""}  `
+        .. (if ok then "clear" else e.why[index] or "")
+      Im.Text(line, x, y + 88 + 22 * (index - 1), 14, if ok then vector.create(0.5, 1, 0.6) else vector.create(1, 0.45, 0.4))
+    end
+    if open then
+      Hull.Forget(e.type)
+      e.parts, e.chosen, e.dirty = copyParts(Hull.PartsOf(e.type)), nil, false
+      e.version += 1
+      note = `opened {e.type}'s parts: {#e.parts}`
+    elseif save then
+      local path, why = Hull.SaveParts(e.type, e.parts)
+      e.dirty = path == nil
+      note = if path then `saved {#e.parts} parts: {path}` else `could not save: {tostring(why)}`
+    elseif bake then
+      e.parts, e.chosen = Hull.BakeParts(e.type), nil
+      changed()
+      note = `the generator's dishes and antennas, to place from: {#e.parts}`
+    elseif done then
+      Hull.Forget(e.type)
+      edit = nil
+      note = if e.dirty then `stopped placing on {e.type}: not saved` else `stopped placing on {e.type}`
+      return
+    end
+    -- (a mark on each part's foot: green clear, red not; the one picked bigger)
+    local function screen(p: vector): vector?
+      local projected = Camera_Project(camera, placed.at + p * placed.unit)
+      return if projected.z > 0 then Position_Frame(projected) / Theme.scale else nil
+    end
+    for index, part in e.parts do
+      local feet = { vec(part.at) * r }
+      if part.mirror and math.abs(part.at[1]) > 1e-6 then
+        table.insert(feet, vec(part.at) * r * vector.create(-1, 1, 1))
+      end
+      for _, foot in feet do
+        local at = screen(foot)
+        if at then
+          local big = if index == e.chosen then 7 else 4
+          Im.Fill(at.x - big, at.y - big, big * 2, big * 2, if e.clear[index] ~= false then vector.create(0.3, 1, 0.4)
+            else vector.create(1, 0.3, 0.25), 0.9)
+        end
+      end
+    end
+    -- The mouse: on the hull, where on it, and the way its face looks there.
+    local cursor = Im.Cursor()
+    local overPanel = cursor.x >= x - 8 and cursor.x <= x + wide + 8 and cursor.y >= y - 8 and cursor.y <= y + 150 + 22 * 14
+    local function onHull(): (vector?, vector)
+      local ray = Camera_GetRay(camera, Cursor_Get())
+      local from = Ray_GetPoint(ray, 0)
+      local way = vector.normalize(Ray_GetPoint(ray, 1) - from)
+      local t, p, n = e.pick((from - placed.at) / placed.unit, way)
+      if t == nil then
+        return nil, n
+      end
+      return p, n
+    end
+    -- (the way toward the bow, along a face that looks 'n')
+    local function along(n: vector, was: vector?): vector
+      local want = was or vector.create(0, 0, 1)
+      local level = want - n * vector.dot(want, n)
+      if vector.magnitude(level) < 1e-4 then
+        level = vector.create(0, 0, 1) - n * n.z
+      end
+      if vector.magnitude(level) < 1e-4 then
+        level = vector.create(1, 0, 0) - n * n.x
+      end
+      return vector.normalize(level)
+    end
+    if (Im.Pressed() or Mouse_LeftPressed()) and not overPanel and cursor.y > 160 then
+      local p, n = onHull()
+      if p then
+        -- (on a part's foot, or its twin's: picked up; else a new one put down)
+        local near, best = nil :: number?, math.huge
+        for index, part in e.parts do
+          local reach = math.max(0.035 * r, part.size * r * 1.2)
+          for _, foot in { vec(part.at) * r, vec(part.at) * r * vector.create(-1, 1, 1) } do
+            local d = vector.magnitude(foot - p)
+            if d < reach and d < best and (foot == vec(part.at) * r or part.mirror) then
+              near, best = index, d
+            end
+          end
+        end
+        if near then
+          e.chosen = near
+        else
+          local tool = TOOLS[e.tool]
+          local dish = tool.kind ~= "antenna"
+          local size = if dish then 0.045 else 0.08
+          local part: Hull.Placed = { kind = tool.kind, design = tool.design, at = arr(p / r), up = arr(n), fore = arr(along(n)),
+            size = size, height = if dish then size * 0.9 else size * 0.03, lean = if dish then nil else math.pi / 6,
+            lamp = if dish then nil else "white", sections = if tool.design == "segmented" then 4 else nil,
+            mirror = math.abs(p.x) > (if dish then 1.3 * size else 0.01) * r }
+          table.insert(e.parts, part)
+          e.chosen = #e.parts
+          changed()
+        end
+        e.dragging = true
+      else
+        e.chosen = nil
+      end
+    end
+    local chosen = if e.chosen then e.parts[e.chosen] else nil
+    if e.dragging and chosen then
+      if Mouse_LeftDown() then
+        local p, n = onHull()
+        if p and vector.magnitude(p - vec(chosen.at) * r) > 1e-4 * r then
+          -- (on the side the drag began on: a twin's drag moves the part across)
+          chosen.at, chosen.up, chosen.fore = arr(p / r), arr(n), arr(along(n, vec(chosen.fore)))
+          chosen.mirror = chosen.mirror and math.abs(p.x) > 0.01 * r
+          e.dirty = true
+          local at = screen(p)
+          if at then
+            Im.Fill(at.x - 6, at.y - 6, 12, 12, vector.create(1, 1, 1), 0.8)
+          end
+        end
+      else
+        e.dragging = false
+        changed()
+      end
+    end
+    -- The keys, for the part picked.
+    if Key_Pressed(Key_Tab()) then
+      e.tool = e.tool % #TOOLS + 1
+    end
+    if chosen and not e.dragging then
+      local function by(k: number)
+        chosen.size *= k
+        chosen.height *= k
+        changed()
+      end
+      if Key_Pressed(Key_RBracket()) then by(1.1) end
+      if Key_Pressed(Key_LBracket()) then by(1 / 1.1) end
+      local turn = if Key_Pressed(Key_Period()) then math.pi / 12 elseif Key_Pressed(Key_Comma()) then -math.pi / 12 else 0
+      if turn ~= 0 then
+        local n, f = vec(chosen.up), vec(chosen.fore)
+        local side = vector.cross(n, f)
+        chosen.fore = arr(vector.normalize(f * math.cos(turn) + side * math.sin(turn)))
+        changed()
+      end
+      local tip = if Key_Pressed(Key_Up()) then 1 elseif Key_Pressed(Key_Down()) then -1 else 0
+      if tip ~= 0 then
+        if chosen.kind == "antenna" then
+          chosen.lean = math.clamp((chosen.lean or 0) + tip * math.pi / 36, 0, math.pi / 2)
+        else
+          chosen.height *= if tip > 0 then 1.1 else 1 / 1.1
+        end
+        changed()
+      end
+      if Key_Pressed(Key_M()) then
+        chosen.mirror = not chosen.mirror
+        changed()
+      end
+      if Key_Pressed(Key_Delete()) or Key_Pressed(Key_BackSpace()) then
+        table.remove(e.parts, e.chosen :: number)
+        e.chosen = nil
+        changed()
+      end
+    end
+  end
+
   local hud = Components.CaptureScroll(Components.Expand(Widget_Luau(Widget_Create(), {
     PostDraw = function(_, w: Widget)
       if plain then
@@ -813,9 +1180,19 @@ return AppShell.Create(function(): Widget
         search(query)
       end
       local foot = w.pos.y + w.size.y - 54
+      if edit then
+        Im.Text("Tab: the part a click puts down      click: put one down, or pick one up; drag it over the hull      [ / ]: size      , .: turn it"
+          .. "      Up / Down: an antenna's lean, a dish's height      M: its twin      Delete: take it off", x, foot, 15, Im.DIM)
+        Im.Text("right-drag turns the view, the wheel moves in and out", x, foot + 22, 15, Im.DIM)
+      else
       Im.Text("Left / Right: seed      Down / Up: ten seeds      R: random      B: broad only      [ / ]: size      S: style      A: sides alike or not      P: paint      F: as a ship      1-9: detail      , .: its seed      M: fins symmetric      W C E O: warp, scan, ewar, mode      G: small craft      K: keep      X: export      Space: turn",
         x, foot, 15, Im.DIM)
       Im.Text("right-drag turns it, the wheel moves in and out", x, foot + 22, 15, Im.DIM)
+      end
+      local placingNow = edit
+      if placingNow then
+        placing(placingNow, w.pos.x + w.size.x - 360 - 24, y + 170)
+      end
       -- The pointer, as the game draws it: the engine hides the system's
       -- own, and every app draws its own. (Not in a script's run, whose
       -- pictures must not depend on where the mouse is.)
@@ -831,62 +1208,75 @@ return AppShell.Create(function(): Widget
         show()
         return
       end
-      for index, key in { Key_N1(), Key_N2(), Key_N3(), Key_N4(), Key_N5(), Key_N6(), Key_N7(), Key_N8(), Key_N9() } do
-        if Key_Pressed(key) then
-          local kind = Hull.DETAILS[index]
-          detail[kind] = not detail[kind]
-          chosen = kind
+      -- (while placing parts, the keys are the placing's: PostDraw)
+      if edit then
+        show()
+      else
+        for index, key in { Key_N1(), Key_N2(), Key_N3(), Key_N4(), Key_N5(), Key_N6(), Key_N7(), Key_N8(), Key_N9() } do
+          if Key_Pressed(key) then
+            local kind = Hull.DETAILS[index]
+            detail[kind] = not detail[kind]
+            chosen = kind
+          end
         end
-      end
-      -- (comma and period: the seed of the kind last switched, back and on;
-      -- rivets have no dice of their own)
-      local by = if Key_Pressed(Key_Period()) then 1 elseif Key_Pressed(Key_Comma()) then -1 else 0
-      if by ~= 0 and chosen ~= "rivets" then
-        detail[chosen] = true
-        detailSeeds[chosen] = math.max(0, (detailSeeds[chosen] or 0) + by)
-      end
-      if Key_Pressed(Key_B()) then
-        broad = not broad
-        step(0)
-      end
-      if Key_Pressed(Key_Right()) then step(1) end
-      if Key_Pressed(Key_Left()) then step(-1) end
-      if Key_Pressed(Key_Up()) then step(10) end
-      if Key_Pressed(Key_Down()) then step(-10) end
-      if Key_Pressed(Key_R()) then
-        seed = Int_Random(0, 99999)
-        step(0)
-      end
-      if Key_Pressed(Key_RBracket()) then size = math.min(#SIZES, size + 1) end
-      if Key_Pressed(Key_LBracket()) then size = math.max(1, size - 1) end
-      if Key_Pressed(Key_P()) then paint = paint % #PAINTS + 1 end
-      if Key_Pressed(Key_S()) then
-        style = style % #STYLES + 1
-        step(0)
-      end
-      if Key_Pressed(Key_A()) then
-        asym = not asym
-        step(0)
-      end
-      if Key_Pressed(Key_F()) then class = (class + 1) % (#CLASSES + 1) end
-      if Key_Pressed(Key_G()) then craft = (craft + 1) % (#CRAFTS + 1) end
-      if Key_Pressed(Key_Space()) then turning = not turning end
-      if Key_Pressed(Key_M()) then symmetric = not symmetric end
-      if Key_Pressed(Key_W()) then doing.warp = not doing.warp end
-      if Key_Pressed(Key_C()) then doing.scan = not doing.scan end
-      if Key_Pressed(Key_E()) then doing.ewar = not doing.ewar end
-      if Key_Pressed(Key_O()) then doing.mode = not doing.mode end
-      if Key_Pressed(Key_K()) then keep() end
-      if Key_Pressed(Key_X()) then
-        local was = listed
-        if was then
-          local path, why = Hull.Export(was.name)
-          note = if path then `exported {was.name}: {path}` else `could not export {was.name}: {tostring(why)}`
-        else
-          note = "find a hull by name (the search box) to export it"
+        -- (comma and period: the seed of the kind last switched, back and on;
+        -- rivets have no dice of their own)
+        local by = if Key_Pressed(Key_Period()) then 1 elseif Key_Pressed(Key_Comma()) then -1 else 0
+        if by ~= 0 and chosen ~= "rivets" then
+          detail[chosen] = true
+          detailSeeds[chosen] = math.max(0, (detailSeeds[chosen] or 0) + by)
         end
+        if Key_Pressed(Key_B()) then
+          broad = not broad
+          step(0)
+        end
+        if Key_Pressed(Key_Right()) then step(1) end
+        if Key_Pressed(Key_Left()) then step(-1) end
+        if Key_Pressed(Key_Up()) then step(10) end
+        if Key_Pressed(Key_Down()) then step(-10) end
+        if Key_Pressed(Key_R()) then
+          seed = Int_Random(0, 99999)
+          step(0)
+        end
+        if Key_Pressed(Key_RBracket()) then size = math.min(#SIZES, size + 1) end
+        if Key_Pressed(Key_LBracket()) then size = math.max(1, size - 1) end
+        if Key_Pressed(Key_P()) then paint = paint % #PAINTS + 1 end
+        if Key_Pressed(Key_S()) then
+          style = style % #STYLES + 1
+          step(0)
+        end
+        if Key_Pressed(Key_A()) then
+          asym = not asym
+          step(0)
+        end
+        if Key_Pressed(Key_F()) then class = (class + 1) % (#CLASSES + 1) end
+        if Key_Pressed(Key_G()) then craft = (craft + 1) % (#CRAFTS + 1) end
+        if Key_Pressed(Key_Space()) then turning = not turning end
+        if Key_Pressed(Key_M()) then symmetric = not symmetric end
+        if Key_Pressed(Key_W()) then doing.warp = not doing.warp end
+        if Key_Pressed(Key_C()) then doing.scan = not doing.scan end
+        if Key_Pressed(Key_E()) then doing.ewar = not doing.ewar end
+        if Key_Pressed(Key_O()) then doing.mode = not doing.mode end
+        if Key_Pressed(Key_K()) then keep() end
+        if Key_Pressed(Key_X()) then
+          local was = listed
+          if was then
+            local path, why = Hull.Export(was.name)
+            note = if path then `exported {was.name}: {path}` else `could not export {was.name}: {tostring(why)}`
+          else
+            note = "find a hull by name (the search box) to export it"
+          end
+        end
+        if Key_Pressed(Key_T()) then
+          local was = listed
+          if was then
+            startEditing(was.name)
+          else
+            note = "find a hull by name (the search box) to place parts on it"
+          end
+        end
+        show()
       end
-      show()
 
       local dt = FrameTimer_Get()
       if w.focusScroll then

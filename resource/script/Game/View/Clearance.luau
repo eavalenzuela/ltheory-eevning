@@ -219,6 +219,153 @@ function Clearance.Clashes(movers: { Hull.Mover }, gap: number): { { number } }
   return out
 end
 
+-- Where a line from 'origin' along 'way' first meets a finished hull:
+-- how far along it (in lengths of 'way'), the point and the way the face
+-- there looks (out toward where the line came from); nil if it misses.
+-- (The hull browser's placing, Hull.Placed: what the mouse is on.) The
+-- faces are sorted into a grid once, and the line walks through it.
+export type Picker = (origin: vector, way: vector) -> (number?, vector, vector)
+function Clearance.Picker(meshes: { Mesh }): Picker
+  local corners: { vector } = {}
+  local lower, upper = vector.create(math.huge, math.huge, math.huge), vector.create(-math.huge, -math.huge, -math.huge)
+  for _, mesh in meshes do
+    local vertices, indices = mesh.vertices, mesh.indices
+    for at = 0, indices:Size() - 3, 3 do
+      for k = 0, 2 do
+        local p = vertices:Get(indices:Get(at + k)).p
+        table.insert(corners, p)
+        lower, upper = vector.min(lower, p), vector.max(upper, p)
+      end
+    end
+  end
+  local N = 24
+  local size = vector.max(upper - lower, vector.create(1e-6, 1e-6, 1e-6))
+  local cell = size / N
+  local cells: { [number]: { number } } = {}
+  local function index(i: number, j: number, k: number): number
+    return (i * N + j) * N + k
+  end
+  for face = 1, #corners, 3 do
+    local a, b, c = corners[face], corners[face + 1], corners[face + 2]
+    local lo = (vector.min(a, vector.min(b, c)) - lower) / cell
+    local hi = (vector.max(a, vector.max(b, c)) - lower) / cell
+    for i = math.clamp(math.floor(lo.x), 0, N - 1), math.clamp(math.floor(hi.x), 0, N - 1) do
+      for j = math.clamp(math.floor(lo.y), 0, N - 1), math.clamp(math.floor(hi.y), 0, N - 1) do
+        for k = math.clamp(math.floor(lo.z), 0, N - 1), math.clamp(math.floor(hi.z), 0, N - 1) do
+          local key = index(i, j, k)
+          local list = cells[key]
+          if list == nil then
+            list = {}
+            cells[key] = list
+          end
+          table.insert(list, face)
+        end
+      end
+    end
+  end
+  -- (a line and a face: Moller and Trumbore's way)
+  local function hit(origin: vector, way: vector, face: number): number?
+    local a, b, c = corners[face], corners[face + 1], corners[face + 2]
+    local e1, e2 = b - a, c - a
+    local p = vector.cross(way, e2)
+    local det = vector.dot(e1, p)
+    if math.abs(det) < 1e-12 then
+      return nil
+    end
+    local inv = 1 / det
+    local s = origin - a
+    local u = vector.dot(s, p) * inv
+    if u < 0 or u > 1 then
+      return nil
+    end
+    local q = vector.cross(s, e1)
+    local w = vector.dot(way, q) * inv
+    if w < 0 or u + w > 1 then
+      return nil
+    end
+    local t = vector.dot(e2, q) * inv
+    return if t > 0 then t else nil
+  end
+  return function(origin: vector, way: vector): (number?, vector, vector)
+    -- (into the grid's box first)
+    local t0, t1 = 0, math.huge
+    for _, axis in { "x", "y", "z" } do
+      local o, d = (origin :: any)[axis] :: number, (way :: any)[axis] :: number
+      local lo, hi = (lower :: any)[axis] :: number, (upper :: any)[axis] :: number
+      if math.abs(d) < 1e-12 then
+        if o < lo or o > hi then
+          return nil, origin, way
+        end
+      else
+        local a, b = (lo - o) / d, (hi - o) / d
+        if a > b then
+          a, b = b, a
+        end
+        t0, t1 = math.max(t0, a), math.min(t1, b)
+      end
+    end
+    if t0 > t1 then
+      return nil, origin, way
+    end
+    -- (then cell by cell along the line, the nearest face met in each)
+    local start = origin + way * t0
+    local at = (start - lower) / cell
+    local i, j, k = math.clamp(math.floor(at.x), 0, N - 1), math.clamp(math.floor(at.y), 0, N - 1), math.clamp(math.floor(at.z), 0, N - 1)
+    local step = vector.create(if way.x > 0 then 1 else -1, if way.y > 0 then 1 else -1, if way.z > 0 then 1 else -1)
+    local function edge(n: number, s: number, o: number, d: number, c: number, lo: number): number
+      if math.abs(d) < 1e-12 then
+        return math.huge
+      end
+      local boundary = lo + (n + (if s > 0 then 1 else 0)) * c
+      return (boundary - o) / d
+    end
+    local tx = edge(i, step.x, origin.x, way.x, cell.x, lower.x)
+    local ty = edge(j, step.y, origin.y, way.y, cell.y, lower.y)
+    local tz = edge(k, step.z, origin.z, way.z, cell.z, lower.z)
+    local dx, dy, dz = math.abs(cell.x / way.x), math.abs(cell.y / way.y), math.abs(cell.z / way.z)
+    local best: number? = nil
+    local bestFace = 0
+    for _ = 1, 3 * N do
+      local list = cells[index(i, j, k)]
+      if list then
+        for _, face in list do
+          local t = hit(origin, way, face)
+          if t and (best == nil or t < best) then
+            best, bestFace = t, face
+          end
+        end
+      end
+      local leave = math.min(tx, ty, tz)
+      -- (a face met before the line leaves this cell is the nearest)
+      if best and best <= leave then
+        break
+      end
+      if tx <= ty and tx <= tz then
+        i += step.x
+        tx += dx
+      elseif ty <= tz then
+        j += step.y
+        ty += dy
+      else
+        k += step.z
+        tz += dz
+      end
+      if i < 0 or j < 0 or k < 0 or i >= N or j >= N or k >= N then
+        break
+      end
+    end
+    if best == nil then
+      return nil, origin, way
+    end
+    local a, b, c = corners[bestFace], corners[bestFace + 1], corners[bestFace + 2]
+    local n = vector.normalize(vector.cross(b - a, c - a))
+    if vector.dot(n, way) > 0 then
+      n = -n
+    end
+    return best, origin + way * (best :: number), n
+  end
+end
+
 -- Generated hulls with every kind of moving part on them, asked of: for
 -- each seed from 'from', 'count' of them, at each size of 'sizes' (Hull.
 -- SIZES), how many parts of each kind there were, how many went into

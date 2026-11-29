@@ -2967,7 +2967,10 @@ export type Mover = { kind: string, model: Model, head: Model?, glow: Model?, at
   -- hangs on, by its place in the list, which carries it as it changes)
   swing: string?, pivot: vector?, arc: vector?, parent: number?,
   -- (where its shots leave it, in its own frame, and of which weapon: Game/View/Frame)
-  mouth: vector?, fires: string? }
+  mouth: vector?, fires: string?,
+  -- (a dish's or an antenna's size, as its spec has it, and the lamp at an
+  -- antenna's tip: Hull.Placed)
+  size: number?, height: number?, lamp: number? }
 
 -- What a moving part is made of before it is a model: boxes in its own
 -- frame (its 'up' its y, its 'fore' its z, its pivot the origin) in the
@@ -2985,7 +2988,12 @@ type MoverSpec = { kind: string, at: vector, up: vector, fore: vector, bits: { B
   toAt: vector?, toFore: vector?, toUp: vector?, late: number?, nozzles: { { at: vector, way: vector, radius: number } }?,
   swing: string?, pivot: vector?, arc: vector?, parent: number?,
   -- (where its shots leave it, in its own frame, and of which weapon: Game/View/Frame)
-  mouth: vector?, fires: string? }
+  mouth: vector?, fires: string?,
+  -- (how big a dish or an antenna was made, for writing it down: a dish's
+  -- rim from its middle and how high its head turns; an antenna's height
+  -- and its mast's thickness. And, placed by hand, that it is already
+  -- where it stands on the finished hull, in its units: Hull.Placed.)
+  size: number?, height: number?, placed: boolean?, lamp: number? }
 
 local LAMP_RED, LAMP_GREEN, LAMP_WHITE = Plates.LAMP_RED, Plates.LAMP_GREEN, Plates.LAMP_WHITE
 local BOW, STERN = v(0, 0, 1), v(0, 0, -1)
@@ -3080,6 +3088,153 @@ end
 -- The dishes, the turning sections and the mode parts of a hull
 -- (Hull.Mover), by the dice of each kind, where each fits: for the
 -- detail builder below, whose places and tests ('ctx') they use.
+-- An antenna's parts as a moving part (Movers' "antenna"): its design
+-- ("rod", "mast", "multi", "whip", "segmented"), at 'at' on a face
+-- looking 'n', leaning back toward 'd' by 'lean', 'tall' high and its
+-- mast 'thin' thick, in the generator's units; with a lamp of that part
+-- at its tip, where it has one, and so many sections, where it is
+-- segmented (4 if not said). (The generator's, and the hull browser's
+-- placing: Hull.Placed.)
+function Hull.AntennaSpec(design: string, at: vector, n: vector, d: vector, tall: number, thin: number, lean: number,
+  lampPart: number?, count: number?): MoverSpec
+  -- (a round rod up from 'x' along the knuckle, 'high' tall, 'r' thick at its foot, tapered to a point)
+  local function rod(x: number, high: number, r: number): Bit
+    return { part = FRAME, center = v(0, 0, 0), half = v(0, 0, 0), sides = 10,
+      tube = { v(x, 0, 0), v(x, high * 0.5, 0), v(x, high * 0.9, 0), v(x, high, 0), v(x, high * 1.02, 0) },
+      radii = { r, r * 0.85, r * 0.6, r * 0.35, r * 0.05 } }
+  end
+  -- (a foot that stays flat on the hull with a knuckle on it, and the mast hinged on that: the owner's
+  -- "can the antenna tilt independently of the base"; a multi-mast's foot under both its masts)
+  local hinge = thin * 1.2
+  local beside = if design == "multi" then tall * 0.09 else 0
+  local foot: { Bit } = {
+    { part = PATCH, center = v(beside / 2, thin * 0.6, 0), half = v(thin * 3 + beside / 2, thin * 0.6, thin * 3), bevel = 0.3 },
+    { part = FRAME, center = v(beside / 2, hinge, 0), half = v(thin * 1.8 + beside / 2, thin * 0.9, thin * 0.9), bevel = 0.4 },
+  }
+  local lamp: Bit? = if lampPart then { part = lampPart, center = v(0, tall + thin, 0), half = v(thin, thin, thin) * 1.5,
+    bevel = 0.5 } else nil
+  local spec: MoverSpec = { kind = "antenna", at = at, up = n, fore = d, bits = foot, headAt = hinge, lean = lean, pace = 1,
+    phase = 0, design = design, size = tall, height = thin, sections = nil, lamp = lampPart }
+  if design == "whip" then
+    -- (thin and tapering, up and curling back along the hull: drawn at each step of its curl)
+    local steps = 9
+    local heads: { { Bit } } = {}
+    -- (long, with one even sweep back and no hook at its tip: the owner, of a curl gathered at the tip,
+    -- "the whip antennas look like eyelashes")
+    local long = tall * 1.8
+    for step = 0, steps - 1 do
+      local curl = step / (steps - 1)
+      local path: { vector } = {}
+      local radii: { number } = {}
+      local q = v(0, 0, 0)
+      local segments = 14
+      for i = 0, segments do
+        local t = i / segments
+        table.insert(path, q)
+        -- (a wire: one thin gauge from its foot, drawn fine only at the very tip: the owner's)
+        table.insert(radii, thin * 0.3 * (if t > 0.85 then 1 - (t - 0.85) / 0.15 * 0.6 else 1))
+        -- (curled right over, at the most, its tip heading back down toward the hull: a whip tied down, the
+        -- owner's "the way a whip antenna on e.g. a humvee does")
+        local angle = curl * math.pi * 0.8 * t ^ 1.1
+        q += v(0, math.cos(angle), math.sin(angle)) * (long / segments)
+      end
+      -- (a bare wire: no lamp at its tip, the owner's)
+      table.insert(heads, { { part = FRAME, center = v(0, 0, 0), half = v(0, 0, 0), tube = path, radii = radii, sides = 8 } })
+    end
+    spec.heads, spec.curl = heads, math.clamp(0.45 + lean / (math.pi / 2) * 0.3, 0, 1)
+    spec.head = heads[1]
+  elseif design == "segmented" then
+    -- (nested sections, each slimmer than the one below, that slide out of one another)
+    local count2 = count or 4
+    local long = tall * 1.3 / count2 * 1.15
+    local sections: { { bits: { Bit }, length: number } } = {}
+    for i = 0, count2 - 1 do
+      -- (each a step slimmer, with a collar where the next comes out of it)
+      -- (slim: no thicker at its foot than a rod, the owner's "too thick as well")
+      local r = thin * 0.9 * (1 - 0.2 * i)
+      local top = i == count2 - 1
+      -- (plain cylinders stepping in, each with a small chamfer at its top and no collar: the owner, of the
+      -- collars, "the segmented antennas look like corkscrews")
+      local path = if top then { v(0, 0, 0), v(0, long * 0.9, 0), v(0, long, 0), v(0, long * 1.02, 0) }
+        else { v(0, 0, 0), v(0, long * 0.97, 0), v(0, long, 0) }
+      local radii = if top then { r, r * 0.7, r * 0.3, r * 0.05 } else { r, r, r * 0.86 }
+      local bits: { Bit } = { { part = FRAME, center = v(0, 0, 0), half = v(0, 0, 0), tube = path, radii = radii, sides = 10 } }
+      if top and lamp then
+        table.insert(bits, { part = lamp.part, center = v(0, long + thin, 0), half = lamp.half, bevel = 0.5 })
+      end
+      table.insert(sections, { bits = bits, length = long })
+    end
+    spec.sections = sections
+  else
+    local mast: { Bit } = { rod(0, tall, thin * 1.25) }
+    if design == "mast" then
+      -- (a round crossbar near the top, closed at its ends)
+      local half = tall * 0.22
+      table.insert(mast, { part = FRAME, center = v(0, 0, 0), half = v(0, 0, 0), sides = 8,
+        tube = { v(-half * 1.03, tall * 0.78, 0), v(-half, tall * 0.78, 0), v(half, tall * 0.78, 0), v(half * 1.03, tall * 0.78, 0) },
+        radii = { thin * 0.05, thin * 0.95, thin * 0.95, thin * 0.05 } })
+    elseif design == "multi" then
+      table.insert(mast, rod(beside, tall * 0.7, thin * 1.1))
+    end
+    if lamp then
+      table.insert(mast, lamp)
+    end
+    spec.head = mast
+  end
+  return spec
+end
+
+-- A dish's parts, 's' across its bowl's rim from its middle and its
+-- head turning 'h' up from its foot, in the generator's units: a
+-- parabolic "dish", a flat "radar" bar or an open "lattice" (the
+-- generator's, and the hull browser's placing: Hull.Placed).
+function Hull.DishParts(shape: string, s: number, h: number): ({ Bit }, { Bit })
+  local base: { Bit } = {
+    { part = PATCH, center = v(0, s * 0.06, 0), half = v(s * 0.22, s * 0.06, s * 0.22), bevel = 0.3 },
+    { part = FRAME, center = v(0, h / 2, 0), half = v(s * 0.06, h / 2, s * 0.06), bevel = 0.2 },
+    { part = PATCH, center = v(0, h, 0), half = v(s * 0.12, s * 0.08, s * 0.12), bevel = 0.3 },
+  }
+  local head: { Bit } = {}
+  local k = 0.35 / s
+  local function bowl(r: number, a: number): vector
+    return v(r * math.cos(a), r * math.sin(a), k * r * r + s * 0.12)
+  end
+  if shape == "radar" then
+    -- (a long flat array on its rotor, backed by a frame)
+    table.insert(head, { part = PATCH, center = v(0, s * 0.3, 0), half = v(s * 1.15, s * 0.22, s * 0.05), bevel = 0.25 })
+    table.insert(head, { part = FRAME, center = v(0, s * 0.3, -s * 0.09), half = v(s * 1.05, s * 0.05, s * 0.04), bevel = 0.2 })
+    table.insert(head, { part = FRAME, center = v(0, s * 0.1, -s * 0.04), half = v(s * 0.05, s * 0.1, s * 0.05), bevel = 0.2 })
+  else
+    -- (a bowl facing its z, on a yoke, and a feed held out at its focus)
+    local function curve(r: number): number
+      return k * r * r + s * 0.12
+    end
+    if shape == "dish" then
+      -- (a true paraboloid shell, and a rolled lip)
+      table.insert(head, shell(PATCH, curve, s, s * 0.03))
+      table.insert(head, torus(FRAME, s, s * 0.022, curve(s), 56))
+    else
+      -- (open: two true rings, and ribs from the hub to the rim)
+      table.insert(head, torus(FRAME, s, s * 0.016, curve(s), 56))
+      table.insert(head, torus(FRAME, 0.58 * s, s * 0.012, curve(0.58 * s), 48))
+      local ribs = 10
+      for i = 0, ribs - 1 do
+        local a = (i + 0.5) / ribs * 2 * math.pi
+        table.insert(head, bar(FRAME, bowl(0.14 * s, a), bowl(0.58 * s, a), s * 0.013))
+        table.insert(head, bar(FRAME, bowl(0.58 * s, a), bowl(s, a), s * 0.013))
+      end
+    end
+    table.insert(head, { part = PATCH, center = v(0, 0, s * 0.1), half = v(s * 0.16, s * 0.16, s * 0.05), bevel = 0.3 })
+    local focus = v(0, 0, s * 0.75)
+    for i = 0, 2 do
+      local a = i / 3 * 2 * math.pi + math.pi / 2
+      table.insert(head, bar(FRAME, bowl(0.9 * s, a), focus, s * 0.012))
+    end
+    table.insert(head, { part = PATCH, center = focus, half = v(s * 0.06, s * 0.06, s * 0.07), bevel = 0.4 })
+  end
+  return base, head
+end
+
 local function movingParts(detail: Detail, out: { MoverSpec }, emit: (spec: MoverSpec, face: any) -> (), ctx: any)
   local u, more = ctx.u :: number, ctx.more :: number
   local inside, fits, pick, spot, clearOf = ctx.inside, ctx.fits, ctx.pick, ctx.spot, ctx.clearOf
@@ -3137,51 +3292,9 @@ local function movingParts(detail: Detail, out: { MoverSpec }, emit: (spec: Move
           local twinned = face.twin and math.abs(p.x) > 1e-3
           if fits(p, n, s * 0.25, s * 0.25, h) and swept(p, n, h, s * 1.15) and apart(turns, s * 1.2, twinned) then
             local shape = ({ "dish", "radar", "lattice" })[rng:Int(3) + 1]
-            local base: { Bit } = {
-              { part = PATCH, center = v(0, s * 0.06, 0), half = v(s * 0.22, s * 0.06, s * 0.22), bevel = 0.3 },
-              { part = FRAME, center = v(0, h / 2, 0), half = v(s * 0.06, h / 2, s * 0.06), bevel = 0.2 },
-              { part = PATCH, center = v(0, h, 0), half = v(s * 0.12, s * 0.08, s * 0.12), bevel = 0.3 },
-            }
-            local head: { Bit } = {}
-            local k = 0.35 / s
-            local function bowl(r: number, a: number): vector
-              return v(r * math.cos(a), r * math.sin(a), k * r * r + s * 0.12)
-            end
-            if shape == "radar" then
-              -- (a long flat array on its rotor, backed by a frame)
-              table.insert(head, { part = PATCH, center = v(0, s * 0.3, 0), half = v(s * 1.15, s * 0.22, s * 0.05), bevel = 0.25 })
-              table.insert(head, { part = FRAME, center = v(0, s * 0.3, -s * 0.09), half = v(s * 1.05, s * 0.05, s * 0.04), bevel = 0.2 })
-              table.insert(head, { part = FRAME, center = v(0, s * 0.1, -s * 0.04), half = v(s * 0.05, s * 0.1, s * 0.05), bevel = 0.2 })
-            else
-              -- (a bowl facing its z, on a yoke, and a feed held out at its focus)
-              local function curve(r: number): number
-                return k * r * r + s * 0.12
-              end
-              if shape == "dish" then
-                -- (a true paraboloid shell, and a rolled lip)
-                table.insert(head, shell(PATCH, curve, s, s * 0.03))
-                table.insert(head, torus(FRAME, s, s * 0.022, curve(s), 56))
-              else
-                -- (open: two true rings, and ribs from the hub to the rim)
-                table.insert(head, torus(FRAME, s, s * 0.016, curve(s), 56))
-                table.insert(head, torus(FRAME, 0.58 * s, s * 0.012, curve(0.58 * s), 48))
-                local ribs = 10
-                for i = 0, ribs - 1 do
-                  local a = (i + 0.5) / ribs * 2 * math.pi
-                  table.insert(head, bar(FRAME, bowl(0.14 * s, a), bowl(0.58 * s, a), s * 0.013))
-                  table.insert(head, bar(FRAME, bowl(0.58 * s, a), bowl(s, a), s * 0.013))
-                end
-              end
-              table.insert(head, { part = PATCH, center = v(0, 0, s * 0.1), half = v(s * 0.16, s * 0.16, s * 0.05), bevel = 0.3 })
-              local focus = v(0, 0, s * 0.75)
-              for i = 0, 2 do
-                local a = i / 3 * 2 * math.pi + math.pi / 2
-                table.insert(head, bar(FRAME, bowl(0.9 * s, a), focus, s * 0.012))
-              end
-              table.insert(head, { part = PATCH, center = focus, half = v(s * 0.06, s * 0.06, s * 0.07), bevel = 0.4 })
-            end
+            local base, head = Hull.DishParts(shape, s, h)
             local spec: MoverSpec = { kind = shape, at = p, up = n, fore = BOW, bits = base, head = head, headAt = h,
-              pace = rng:Float(0.7, 1.3), phase = rng:Float(0, 2 * math.pi) }
+              pace = rng:Float(0.7, 1.3), phase = rng:Float(0, 2 * math.pi), size = s, height = h }
             -- (turned every way it turns, none of it in the hull: else another place)
             if ctx.sweeps(spec, face) then
               table.insert(heads, { at = turns, reach = s * 1.2 })
@@ -3933,12 +4046,6 @@ local function detailed(b: Builder, ship: Ship, detail: Detail, metres: number, 
     local DESIGNS = { "rod", "mast", "multi", "whip", "segmented" }
     local main = DESIGNS[rng:Int(#DESIGNS) + 1]
     local other = if rng:Int(10) < 4 then DESIGNS[rng:Int(#DESIGNS) + 1] else main
-    -- (a round rod up from 'x' along the knuckle, 'high' tall, 'r' thick at its foot, tapered to a point)
-    local function rod(x: number, high: number, r: number): Bit
-      return { part = FRAME, center = v(0, 0, 0), half = v(0, 0, 0), sides = 10,
-        tube = { v(x, 0, 0), v(x, high * 0.5, 0), v(x, high * 0.9, 0), v(x, high, 0), v(x, high * 1.02, 0) },
-        radii = { r, r * 0.85, r * 0.6, r * 0.35, r * 0.05 } }
-    end
     local count = math.floor(rng:Int(2, 6) * more + 0.5)
     -- (no more than three whips on a ship: a row of them reads as lashes)
     local whips = 0
@@ -3960,86 +4067,12 @@ local function detailed(b: Builder, ship: Ship, detail: Detail, metres: number, 
             room = room and not inside(p + d * (tall * k) + n * (thin * 2.5))
           end
           if room then
-            -- (a foot that stays flat on the hull with a knuckle on it, and the mast hinged on that: the owner's
-            -- "can the antenna tilt independently of the base"; a multi-mast's foot under both its masts)
-            local hinge = thin * 1.2
-            local beside = if design == "multi" then tall * 0.09 else 0
-            local foot: { Bit } = {
-              { part = PATCH, center = v(beside / 2, thin * 0.6, 0), half = v(thin * 3 + beside / 2, thin * 0.6, thin * 3), bevel = 0.3 },
-              { part = FRAME, center = v(beside / 2, hinge, 0), half = v(thin * 1.8 + beside / 2, thin * 0.9, thin * 0.9), bevel = 0.4 },
-            }
-            local lamp: Bit? = if detail.lights then { part = if n == UP and rng:Int(2) == 0 then LAMP_RED else LAMP_WHITE,
-              center = v(0, tall + thin, 0), half = v(thin, thin, thin) * 1.5, bevel = 0.5 } else nil
-            local spec: MoverSpec = { kind = "antenna", at = p, up = n, fore = d, bits = foot, headAt = hinge, lean = lean, pace = 1,
-              phase = 0, design = design }
+            -- (its twin, where its face has one, is a whip too)
             if design == "whip" then
-              -- (its twin, where its face has one, is a whip too)
               whips += if face.twin and p.x > 1e-3 then 2 else 1
-              -- (thin and tapering, up and curling back along the hull: drawn at each step of its curl)
-              local steps = 9
-              local heads: { { Bit } } = {}
-              -- (long, with one even sweep back and no hook at its tip: the owner, of a curl gathered at the tip,
-              -- "the whip antennas look like eyelashes")
-              local long = tall * 1.8
-              for step = 0, steps - 1 do
-                local curl = step / (steps - 1)
-                local path: { vector } = {}
-                local radii: { number } = {}
-                local q = v(0, 0, 0)
-                local segments = 14
-                for i = 0, segments do
-                  local t = i / segments
-                  table.insert(path, q)
-                  -- (a wire: one thin gauge from its foot, drawn fine only at the very tip: the owner's)
-                  table.insert(radii, thin * 0.3 * (if t > 0.85 then 1 - (t - 0.85) / 0.15 * 0.6 else 1))
-                  -- (curled right over, at the most, its tip heading back down toward the hull: a whip tied down, the
-                  -- owner's "the way a whip antenna on e.g. a humvee does")
-                  local angle = curl * math.pi * 0.8 * t ^ 1.1
-                  q += v(0, math.cos(angle), math.sin(angle)) * (long / segments)
-                end
-                -- (a bare wire: no lamp at its tip, the owner's)
-                table.insert(heads, { { part = FRAME, center = v(0, 0, 0), half = v(0, 0, 0), tube = path, radii = radii, sides = 8 } })
-              end
-              spec.heads, spec.curl = heads, math.clamp(0.45 + lean / (math.pi / 2) * 0.3, 0, 1)
-              spec.head = heads[1]
-            elseif design == "segmented" then
-              -- (nested sections, each slimmer than the one below, that slide out of one another)
-              local count2 = rng:Int(3, 5)
-              local long = tall * 1.3 / count2 * 1.15
-              local sections: { { bits: { Bit }, length: number } } = {}
-              for i = 0, count2 - 1 do
-                -- (each a step slimmer, with a collar where the next comes out of it)
-                -- (slim: no thicker at its foot than a rod, the owner's "too thick as well")
-                local r = thin * 0.9 * (1 - 0.2 * i)
-                local top = i == count2 - 1
-                -- (plain cylinders stepping in, each with a small chamfer at its top and no collar: the owner, of the
-                -- collars, "the segmented antennas look like corkscrews")
-                local path = if top then { v(0, 0, 0), v(0, long * 0.9, 0), v(0, long, 0), v(0, long * 1.02, 0) }
-                  else { v(0, 0, 0), v(0, long * 0.97, 0), v(0, long, 0) }
-                local radii = if top then { r, r * 0.7, r * 0.3, r * 0.05 } else { r, r, r * 0.86 }
-                local bits: { Bit } = { { part = FRAME, center = v(0, 0, 0), half = v(0, 0, 0), tube = path, radii = radii, sides = 10 } }
-                if top and lamp then
-                  table.insert(bits, { part = lamp.part, center = v(0, long + thin, 0), half = lamp.half, bevel = 0.5 })
-                end
-                table.insert(sections, { bits = bits, length = long })
-              end
-              spec.sections = sections
-            else
-              local mast: { Bit } = { rod(0, tall, thin * 1.25) }
-              if design == "mast" then
-                -- (a round crossbar near the top, closed at its ends)
-                local half = tall * 0.22
-                table.insert(mast, { part = FRAME, center = v(0, 0, 0), half = v(0, 0, 0), sides = 8,
-                  tube = { v(-half * 1.03, tall * 0.78, 0), v(-half, tall * 0.78, 0), v(half, tall * 0.78, 0), v(half * 1.03, tall * 0.78, 0) },
-                  radii = { thin * 0.05, thin * 0.95, thin * 0.95, thin * 0.05 } })
-              elseif design == "multi" then
-                table.insert(mast, rod(beside, tall * 0.7, thin * 1.1))
-              end
-              if lamp then
-                table.insert(mast, lamp)
-              end
-              spec.head = mast
             end
+            local lampPart: number? = if detail.lights then (if n == UP and rng:Int(2) == 0 then LAMP_RED else LAMP_WHITE) else nil
+            local spec = Hull.AntennaSpec(design, p, n, d, tall, thin, lean, lampPart, if design == "segmented" then rng:Int(3, 5) else nil)
             -- (from upright to folded flat, none of it in the hull: else another place)
             if sweeps(spec, face) then
               emit(spec, face)
@@ -5711,6 +5744,10 @@ export type Built = {
   -- (and each by how it is lit, "plates", "skin" or "apart", for writing
   -- it out: Hull.Export)
   surfaces: { { mesh: Mesh, kind: string } }?,
+  -- (the look it was built in, and how many times the size it was drawn
+  -- it was made: for parts made for it afterwards, Hull.PlacedMovers)
+  look: Look?,
+  grow: number?,
   -- (its moving parts, where they were asked for: Hull.Mover)
   movers: { Mover }?,
   -- (no trail in warp either: Design's 'quiet')
@@ -5805,10 +5842,17 @@ local function moversOf(specs: { MoverSpec }, look: Look, bend: ((p: vector) -> 
   end
   local out: { Mover } = {}
   for index, spec in specs do
-    local up, fore = turned(spec.at, spec.up, spec.fore)
+    -- (a part placed by hand stands where it was put on the finished hull)
+    local up, fore = spec.up, spec.fore
+    if not spec.placed then
+      up, fore = turned(spec.at, spec.up, spec.fore)
+    end
     table.insert(out, {
       kind = spec.kind, model = make(spec.bits, index * 7.31), head = if spec.head then make(spec.head, index * 7.31 + 1) else nil,
-      glow = if spec.glow then make(spec.glow, index * 7.31 + 2) else nil, at = place(spec.at), up = up, fore = fore,
+      glow = if spec.glow then make(spec.glow, index * 7.31 + 2) else nil,
+      at = if spec.placed then spec.at * GROWN * scale else place(spec.at), up = up, fore = fore,
+      size = if spec.size then spec.size * GROWN * scale else nil, height = if spec.height then spec.height * GROWN * scale else nil,
+      lamp = spec.lamp,
       headAt = if spec.headAt then spec.headAt * GROWN * scale else nil, lean = spec.lean, rate = spec.rate, open = spec.open,
       mode = spec.mode, pace = spec.pace, phase = spec.phase, out = spec.out, design = spec.design, curl = spec.curl,
       toAt = if spec.toAt then place(spec.toAt) else nil, toFore = spec.toFore, toUp = spec.toUp, late = spec.late,
@@ -5903,6 +5947,159 @@ for _, hull in Ships.list do
   end
 end
 
+-- ---------------------------------------------------------------------
+-- Dishes and antennas placed by hand (the owner, 2026-11-29: placed "via
+-- mouse" in the hull browser, kept in a file a hull). A hull with a file
+-- at resource/hull/parts/<its id>.json has the dishes, radars, lattices
+-- and antennas it lists, and none of the generator's; its other moving
+-- parts are the generator's still. Each part: its kind ("dish", "radar",
+-- "lattice", "antenna"), an antenna's design, where its foot stands and
+-- the ways it looks (up out of the hull, and toward the bow), its size
+-- (a dish's rim from its middle, an antenna's height) and its height (how
+-- high a dish's head turns; an antenna mast's thickness), in halves of
+-- the hull's length as it is finished; an antenna's lean, the lamp at
+-- its tip ("red", "white") and a segmented one's sections; and whether
+-- it has a twin across the centre line ('mirror').
+
+export type Placed = { kind: string, design: string?, at: { number }, up: { number }, fore: { number }, size: number, height: number,
+  lean: number?, lamp: string?, sections: number?, mirror: boolean? }
+
+do
+  Hull.PLACEABLE = { dish = true, radar = true, lattice = true, antenna = true } :: { [string]: boolean }
+  Hull.PARTS = "resource/hull/parts/"
+  -- While true, hulls are built for placing on: none of the generator's
+  -- dishes and antennas, and no file's (Hull.Build; the hull browser).
+  Hull.editing = false
+
+  local function vec(t: { number }): vector
+    return v(t[1], t[2], t[3])
+  end
+
+  -- A hull's placed parts, from its file; nil if it has none. (Read once.)
+  local partsRead: { [string]: ({ Placed } | false)? } = {}
+  function Hull.PartsOf(type: string): { Placed }?
+    local had: { Placed } | false | nil = partsRead[type]
+    if had == nil then
+      local data = Host.ReadFile(`{Hull.PARTS}{type}.json`)
+      local found: { Placed } | false = false
+      if data then
+        local Json = require("@lt/Tool/Mesh/Json")
+        local ok, doc: any = pcall(Json.Decode, buffer.tostring(data))
+        if ok and typeof(doc) == "table" and typeof(doc.parts) == "table" then
+          found = doc.parts
+        end
+      end
+      partsRead[type] = found
+      had = found
+    end
+    return if had then had else nil
+  end
+
+  -- Write a hull's placed parts to its file; and every built copy of it is
+  -- forgotten, to be built again with them. Returns where, or nil and why.
+  function Hull.SaveParts(type: string, parts: { Placed }): (string?, string?)
+    local Json = require("@lt/Tool/Mesh/Json")
+    local path = `{Hull.PARTS}{type}.json`
+    Host.MakeDir(string.sub(Hull.PARTS, 1, -2))
+    local text = Json.Encode({ hull = type, parts = Json.Array(parts) })
+    if not Host.WriteFile(path, text, #text) then
+      return nil, `{path} could not be written`
+    end
+    Hull.Forget(type)
+    return path, nil
+  end
+
+  -- Forget every built copy of a hull, and its placed parts as read.
+  function Hull.Forget(type: string)
+    partsRead[type] = nil
+    for key in built do
+      if key == type or string.sub(key, 1, #type + 1) == type .. ":" then
+        built[key] = nil
+      end
+    end
+  end
+
+  -- Placed parts as moving parts' specs, for a hull 'radius' long each way
+  -- in its own units (Hull.Build's: as drawn, before it is made bigger).
+  function Hull.PlacedSpecs(parts: { Placed }, radius: number): { MoverSpec }
+    local unit = radius / GROWN
+    local out: { MoverSpec } = {}
+    for _, part in parts do
+      local at, up, fore = vec(part.at) * unit, vector.normalize(vec(part.up)), vector.normalize(vec(part.fore))
+      local size, height = part.size * unit, part.height * unit
+      local spec: MoverSpec
+      if part.kind == "antenna" then
+        local lamp = if part.lamp == "red" then LAMP_RED elseif part.lamp == "white" then LAMP_WHITE else nil
+        spec = Hull.AntennaSpec(part.design or "rod", at, up, fore, size, height, part.lean or 0, lamp, part.sections)
+      else
+        local base, head = Hull.DishParts(part.kind, size, height)
+        spec = { kind = part.kind, at = at, up = up, fore = fore, bits = base, head = head, headAt = height, pace = 1, phase = 0,
+          size = size, height = height }
+      end
+      spec.placed = true
+      table.insert(out, spec)
+      if part.mirror and math.abs(at.x) > 1e-6 then
+        local m = v(-1, 1, 1)
+        local other = table.clone(spec)
+        other.at, other.up, other.fore = spec.at * m, spec.up * m, spec.fore * m
+        other.phase = 1.3
+        table.insert(out, other)
+      end
+    end
+    return out
+  end
+
+  -- Placed parts made as moving parts for a hull as built (Hull.Build, as
+  -- it is being placed on): in its units, painted as it is.
+  function Hull.PlacedMovers(made: Built, parts: { Placed }): { Mover }
+    local grow = made.grow or 1
+    return moversOf(Hull.PlacedSpecs(parts, made.radius / grow), made.look or Hull.looks.civil, nil)
+  end
+
+  -- A hull's generator's dishes and antennas, as placed parts (to start
+  -- placing from what it has): a part and its twin across the centre line
+  -- are one part, mirrored.
+  function Hull.BakeParts(type: string): { Placed }
+    local was = Hull.editing
+    Hull.editing = false
+    local saved: { Placed } | false | nil = partsRead[type]
+    partsRead[type] = false
+    local key = type
+    local had = built[key]
+    built[key] = nil
+    local made = Hull.Build(type)
+    built[key] = had
+    partsRead[type] = saved
+    Hull.editing = was
+    local out: { Placed } = {}
+    if made == nil then
+      return out
+    end
+    local r = made.radius
+    local movers: { Mover } = made.movers or {}
+    local used: { [number]: boolean } = {}
+    for index, m in movers do
+      if Hull.PLACEABLE[m.kind] and not used[index] and m.size and m.height then
+        used[index] = true
+        local twin = false
+        if m.at.x > 1e-4 then
+          for other, o in movers do
+            if not used[other] and o.kind == m.kind and vector.magnitude(o.at - m.at * v(-1, 1, 1)) < 1e-4 * r then
+              used[other], twin = true, true
+              break
+            end
+          end
+        end
+        local lamp = if m.lamp == LAMP_RED then "red" elseif m.lamp == LAMP_WHITE then "white" else nil
+        table.insert(out, { kind = m.kind, design = m.design, at = { m.at.x / r, m.at.y / r, m.at.z / r }, up = { m.up.x, m.up.y, m.up.z },
+          fore = { m.fore.x, m.fore.y, m.fore.z }, size = (m.size :: number) / r, height = (m.height :: number) / r, lean = m.lean,
+          lamp = lamp, sections = if m.sections then #(m.sections :: { any }) else nil, mirror = twin })
+      end
+    end
+    return out
+  end
+end
+
 -- The model of a hull type and how big it came out, or nil if nobody
 -- has designed it. Made once and kept. 'pirate' asks for the hull as a
 -- pirate flies it, whoever built it: patched, and in their paint (a
@@ -5923,7 +6120,7 @@ function Hull.Build(type: string, pirate: boolean?, rank: number?, paint: string
   local coat = if pirate then nil
     else coatOf(paint, figure, if yard.bare then Hull.looks[design.faction] or Hull.looks.civil else yard)
   local key = (if patched then type .. ":pirate" else type) .. (if ranked then `:{rank}` else "")
-    .. (if coat then `:{paint}:{figure or ""}` else "")
+    .. (if coat then `:{paint}:{figure or ""}` else "") .. (if Hull.editing then ":edit" else "")
   local made = built[key]
   if made then
     return made
@@ -5943,8 +6140,20 @@ function Hull.Build(type: string, pirate: boolean?, rank: number?, paint: string
   -- (a pirate's is a patchwork whatever it was)
   b.even = if patched then nil else design.even
   table.clear(exhausts)
-  local specs: { MoverSpec }? = if design.moves then {} else nil
+  -- (its dishes and antennas placed by hand, where they have been: Hull.
+  -- Placed; none at all, being placed)
+  local placed = if Hull.editing then nil else Hull.PartsOf(type)
+  local specs: { MoverSpec }? = if design.moves or placed or Hull.editing then {} else nil
   design.draw(b, specs)
+  if specs and (placed or Hull.editing) then
+    local kept: { MoverSpec } = {}
+    for _, spec in specs do
+      if not Hull.PLACEABLE[spec.kind] then
+        table.insert(kept, spec)
+      end
+    end
+    specs = kept
+  end
   local model, lower, upper, meshes = Plates.Finish(b, look, design.sheets, if Ships.byId[type] then Ships.byId[type].radius else nil)
   local size = (upper - lower) / grow
   -- (a design has to have the hardpoints the game says the hull has)
@@ -5959,6 +6168,11 @@ function Hull.Build(type: string, pirate: boolean?, rank: number?, paint: string
     end
   end
   local radius = design.radius or math.max(size.x, size.y, size.z) / 2
+  if specs and placed then
+    for _, spec in Hull.PlacedSpecs(placed, radius) do
+      table.insert(specs, spec)
+    end
+  end
   assert(design.reach == nil or math.abs(design.reach - radius) < 0.03 * radius,
     `the design of {type} says it is drawn {design.reach} long each way, and it came out {radius}`)
   -- A hardpoint is never on a surface too small for what stands on it
@@ -5992,7 +6206,8 @@ function Hull.Build(type: string, pirate: boolean?, rank: number?, paint: string
   local result: Built = { model = model, radius = radius * grow, turrets = hardpointsOut(design.turrets, grow),
     launchers = hardpointsOut(design.launchers, grow), fit = design.fit, engines = exhaustsOut(grow), glow = look.fire or look.glow,
     lower = lower, upper = upper, hanging = hanging, meshes = meshes, surfaces = b.surfaces,
-    movers = if specs then moversOf(specs, look, b.bend) else nil, quiet = design.quiet, inbuilt = design.inbuilt }
+    movers = if specs then moversOf(specs, look, b.bend) else nil, quiet = design.quiet, inbuilt = design.inbuilt, look = look,
+    grow = grow }
   -- (a telescope's tip, right out, and its lamp: Movers' 'telescope')
   local middle = (lower + upper) * 0.5
   local movers: { Mover } = result.movers or {}
