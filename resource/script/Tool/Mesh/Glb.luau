@@ -6,7 +6,12 @@
 -- points carry), and is known to give off light if its material does.
 -- Only what is in the file itself is read (a .glb keeps its numbers in
 -- itself), and only faces of three points; pictures, bones and motion
--- are not.
+-- are not. Each part's normals and first uv are read where the file has
+-- them, and every node is listed by name and place (the shape's
+-- 'nodes'), empties among them.
+--
+-- And written (Glb.Write): a scene of meshes and empties under one root,
+-- as Blender reads it (Game/View/Remodel, the hull browser's export).
 
 local Json = require("@lt/Tool/Mesh/Json")
 local Shape = require("@lt/Tool/Mesh/Shape")
@@ -117,9 +122,12 @@ function Glb.Parse(data: buffer, length: number?): Shape.Shape
   end
 
   local parts: { Shape.Part } = {}
-  local function visit(index: number, parent: Matrix)
+  local nodes: { Shape.Node } = {}
+  local function visit(index: number, parent: Matrix, parentName: string?)
     local node = doc.nodes[index + 1]
     local place = times(parent, placeOf(node))
+    local nodeName = node.name or `node {index}`
+    table.insert(nodes, { name = nodeName, place = place, parent = parentName, mesh = node.mesh ~= nil })
     if node.mesh ~= nil then
       local mesh = doc.meshes[node.mesh + 1]
       -- (a place that turns things inside out: their faces are turned back)
@@ -135,6 +143,23 @@ function Glb.Parse(data: buffer, length: number?): Shape.Shape
             points[p + 1] = m[2] * x + m[6] * y + m[10] * z + m[14]
             points[p + 2] = m[3] * x + m[7] * y + m[11] * z + m[15]
           end
+          -- (the way each point looks, turned as the node turns it)
+          local normals: { number }? = nil
+          if primitive.attributes.NORMAL ~= nil then
+            local rawN = numbers(primitive.attributes.NORMAL)
+            local turned: { number } = table.create(#rawN)
+            for p = 1, #rawN, 3 do
+              local x, y, z = rawN[p], rawN[p + 1], rawN[p + 2]
+              local nx, ny, nz = m[1] * x + m[5] * y + m[9] * z, m[2] * x + m[6] * y + m[10] * z, m[3] * x + m[7] * y + m[11] * z
+              local long = math.sqrt(nx * nx + ny * ny + nz * nz)
+              if long > 0 then
+                nx, ny, nz = nx / long, ny / long, nz / long
+              end
+              turned[p], turned[p + 1], turned[p + 2] = nx, ny, nz
+            end
+            normals = turned
+          end
+          local uvs: { number }? = if primitive.attributes.TEXCOORD_0 ~= nil then (numbers(primitive.attributes.TEXCOORD_0)) else nil
           local faces: { number } = {}
           if primitive.indices ~= nil then
             for _, corner in (numbers(primitive.indices)) do
@@ -180,13 +205,13 @@ function Glb.Parse(data: buffer, length: number?): Shape.Shape
           table.insert(parts, {
             name = if #mesh.primitives > 1 then `{name} {number}` else name,
             material = if material and material.name then material.name else "",
-            color = color, glows = glows, points = points, faces = faces,
+            color = color, glows = glows, points = points, faces = faces, normals = normals, uvs = uvs,
           })
         end
       end
     end
     for _, child in node.children or {} do
-      visit(child, place)
+      visit(child, place, nodeName)
     end
   end
 
@@ -212,7 +237,139 @@ function Glb.Parse(data: buffer, length: number?): Shape.Shape
   for _, root in roots do
     visit(root, IDENTITY)
   end
-  return { parts = parts }
+  return { parts = parts, nodes = nodes }
+end
+
+-- What Glb.Write writes: a root node (its name, and how much bigger its
+-- children are drawn than their own numbers), and under it nodes, each
+-- an empty or a mesh. A mesh's points, normals and uvs are three, three
+-- and two numbers to a point, its faces three points each (numbered
+-- from 1, going round anticlockwise seen from outside, as glTF has it),
+-- and it is in a material by name, with a colour, lit or not.
+export type WriteMesh = { points: { number }, normals: { number }, uvs: { number }?, faces: { number }, material: string }
+export type WriteNode = {
+  name: string,
+  at: { number }?,          -- where it is in the root's numbers (nothing: at the origin)
+  turn: { number }?,        -- how it is turned: a quaternion, x y z w
+  mesh: WriteMesh?,
+}
+export type WriteMaterial = { name: string, color: { number }, lit: boolean? }
+export type WriteScene = { root: string, scale: number, nodes: { WriteNode }, materials: { WriteMaterial } }
+
+local function linear(c: number): number
+  return math.clamp(c, 0, 1) ^ 2.2
+end
+
+-- A scene as the bytes of a .glb file.
+function Glb.Write(scene: WriteScene): buffer
+  -- (every number goes in one binary chunk, a run for each accessor)
+  local chunks: { buffer } = {}
+  local length = 0
+  local views: { any } = {}
+  local accessors: { any } = {}
+  local function add(values: { number }, width: number, float: boolean, target: number, bounds: boolean): number
+    local bytes = #values * 4
+    local data = buffer.create(bytes)
+    for index, value in values do
+      if float then
+        buffer.writef32(data, (index - 1) * 4, value)
+      else
+        buffer.writeu32(data, (index - 1) * 4, value)
+      end
+    end
+    table.insert(chunks, data)
+    table.insert(views, { buffer = 0, byteOffset = length, byteLength = bytes, target = target })
+    length += bytes
+    local accessor: any = { bufferView = #views - 1, componentType = if float then 5126 else 5125, count = #values // width,
+      type = if width == 1 then "SCALAR" elseif width == 2 then "VEC2" else "VEC3" }
+    if bounds then
+      local low, high = { math.huge, math.huge, math.huge }, { -math.huge, -math.huge, -math.huge }
+      for at = 1, #values, width do
+        for axis = 1, width do
+          low[axis] = math.min(low[axis], values[at + axis - 1])
+          high[axis] = math.max(high[axis], values[at + axis - 1])
+        end
+      end
+      accessor.min, accessor.max = low, high
+    end
+    table.insert(accessors, accessor)
+    return #accessors - 1
+  end
+  local materialIndex: { [string]: number } = {}
+  local materials: { any } = {}
+  for index, material in scene.materials do
+    materialIndex[material.name] = index - 1
+    local c = material.color
+    local entry: any = { name = material.name, pbrMetallicRoughness = {
+      baseColorFactor = { linear(c[1]), linear(c[2]), linear(c[3]), 1 }, metallicFactor = 0.6, roughnessFactor = 0.5 } }
+    if material.lit then
+      entry.emissiveFactor = { linear(c[1]), linear(c[2]), linear(c[3]) }
+    end
+    table.insert(materials, entry)
+  end
+  local meshes: { any } = {}
+  local nodes: { any } = { { name = scene.root, scale = { scene.scale, scene.scale, scene.scale }, children = Json.Array() } }
+  for _, node in scene.nodes do
+    local entry: any = { name = node.name }
+    if node.at then
+      entry.translation = node.at
+    end
+    if node.turn then
+      entry.rotation = node.turn
+    end
+    local mesh = node.mesh
+    if mesh then
+      local corners: { number } = table.create(#mesh.faces)
+      for index, corner in mesh.faces do
+        corners[index] = corner - 1
+      end
+      local attributes: any = { POSITION = add(mesh.points, 3, true, 34962, true), NORMAL = add(mesh.normals, 3, true, 34962, false) }
+      if mesh.uvs then
+        attributes.TEXCOORD_0 = add(mesh.uvs, 2, true, 34962, false)
+      end
+      local primitive: any = { attributes = attributes, indices = add(corners, 1, false, 34963, false), mode = 4 }
+      local material = materialIndex[mesh.material]
+      if material ~= nil then
+        primitive.material = material
+      end
+      table.insert(meshes, { name = node.name, primitives = { primitive } })
+      entry.mesh = #meshes - 1
+    end
+    table.insert(nodes, entry)
+    table.insert(nodes[1].children, #nodes - 1)
+  end
+  local doc: any = {
+    asset = { version = "2.0", generator = "Limitless Space hull export" },
+    scene = 0, scenes = { { nodes = { 0 } } }, nodes = nodes,
+    buffers = { { byteLength = length } }, bufferViews = if #views > 0 then views else nil,
+    accessors = if #accessors > 0 then accessors else nil,
+    meshes = if #meshes > 0 then meshes else nil, materials = if #materials > 0 then materials else nil,
+  }
+  local text = Json.Encode(doc)
+  -- (each chunk is a whole number of four bytes: the text padded with spaces)
+  while #text % 4 ~= 0 do
+    text ..= " "
+  end
+  local binary = length + (4 - length % 4) % 4
+  local total = 12 + 8 + #text + (if binary > 0 then 8 + binary else 0)
+  local out = buffer.create(total)
+  buffer.writeu32(out, 0, MAGIC)
+  buffer.writeu32(out, 4, 2)
+  buffer.writeu32(out, 8, total)
+  buffer.writeu32(out, 12, #text)
+  buffer.writeu32(out, 16, JSON)
+  buffer.writestring(out, 20, text)
+  if binary > 0 then
+    local at = 20 + #text
+    buffer.writeu32(out, at, binary)
+    buffer.writeu32(out, at + 4, BIN)
+    at += 8
+    for _, chunk in chunks do
+      buffer.copy(out, at, chunk)
+      at += buffer.len(chunk)
+    end
+  end
+  return out
 end
 
 return Glb

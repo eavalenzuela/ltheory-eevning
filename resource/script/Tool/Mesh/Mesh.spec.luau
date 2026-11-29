@@ -286,4 +286,38 @@ suite:Case("a binary glTF file is read as a part for each mesh under each node, 
   t.ok(not ok and string.find(tostring(why), "not a binary glTF", 1, true) ~= nil, tostring(why))
 end)
 
+suite:Case("a scene written as a .glb is read back as it was: meshes, normals, uvs, materials and empties", function(t)
+  local mixed: { any } = { 1, 2.5, 'x"y' }
+  t.eq(Json.Decode(Json.Encode({ a = mixed, b = Json.Array(), c = { d = true } })), { a = mixed, b = {}, c = { d = true } } :: any)
+  local data = Glb.Write({
+    root = "hull", scale = 2,
+    materials = { { name = "plating", color = { 0.5, 0.5, 0.5 } }, { name = "lit", color = { 1, 0.8, 0.2 }, lit = true } },
+    nodes = {
+      { name = "plates.plating", mesh = { points = { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, normals = { 0, 0, 1, 0, 0, 1, 0, 0, 1 },
+        uvs = { 0.25, 0, 0.5, 0, 0.75, 0 }, faces = { 1, 2, 3 }, material = "plating" } },
+      { name = "turret.1.1", at = { 0, 1, 0 }, turn = { 0, 0, 0, 1 } },
+    },
+  })
+  local shape = Glb.Parse(data)
+  t.eq(#shape.parts, 1)
+  local part = shape.parts[1]
+  t.eq({ part.name, part.material } :: { any }, { "plates.plating", "plating" } :: { any })
+  -- (under the root, twice the size)
+  for index, want in { 0, 0, 0, 2, 0, 0, 0, 2, 0 } do
+    t.near(part.points[index], want, 1e-6)
+  end
+  t.eq(part.faces, { 1, 2, 3 })
+  for index, want in { 0, 0, 1, 0, 0, 1, 0, 0, 1 } do
+    t.near((part.normals :: { number })[index], want, 1e-6)
+  end
+  for index, want in { 0.25, 0, 0.5, 0, 0.75, 0 } do
+    t.near((part.uvs :: { number })[index], want, 1e-6)
+  end
+  t.eq(part.glows, false)
+  local nodes = shape.nodes :: { Shape.Node }
+  t.eq(#nodes, 3)
+  t.eq({ nodes[1].name, nodes[3].name, nodes[3].parent, nodes[3].mesh } :: { any }, { "hull", "turret.1.1", "hull", false } :: { any })
+  t.near(nodes[3].place[14], 2, 1e-6)
+end)
+
 return suite

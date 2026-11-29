@@ -4719,17 +4719,134 @@ end
 
 -- The design of a hull type, if it has one (a stand-in is made here,
 -- the first time it is asked for).
-local function designOf(type: string): Design?
-  local wait = pending[type]
-  if wait then
-    pending[type] = nil
-    local made = wait()
-    if made then
-      designs[type] = made
+local designOf: (type: string) -> Design?
+do
+  local Remodel = require("@lt/Game/View/Remodel")
+  local Shape = require("@lt/Tool/Mesh/Shape")
+
+  -- A hull's design drawn from its file (Game/View/Remodel: written out by
+  -- the hull browser, worked on in Blender, and put in resource/model/
+  -- hulls), in place of how 'base' draws it: its surfaces as the file has
+  -- them, its hardpoints where the file's empties are and its engines in
+  -- the file's mouths (the design's own, where the file has none). Its
+  -- moving parts, and what its surface detail says of its paint (rivets),
+  -- are the design's, laid out as the design lays them.
+  local function remodelled(type: string, base: Design): Design
+    local read, why = Remodel.Read(type)
+    assert(read, `Hull: {type} is to be drawn from {Remodel.PathOf(type)}, which could not be read: {tostring(why)}`)
+    local out = table.clone(base)
+    local turrets, launchers = base.turrets, base.launchers
+    if read.turrets and read.launchers then
+      turrets, launchers = read.turrets, read.launchers
+    elseif base.place then
+      turrets, launchers = (base.place :: () -> ({ Hardpoint }, { Hardpoint }))()
     end
+    out.turrets, out.launchers, out.place, out.reach = turrets, launchers, nil, nil
+    local caster: Shape.Caster? = nil
+    out.draw = function(b: Builder, specs: { MoverSpec }?)
+      -- (the design laid out by itself, for its moving parts and its engines)
+      local scratch = Plates.New(b.seed, base.fine, base.quality)
+      scratch.bare, scratch.scale, scratch.patch, scratch.even = b.bare, b.scale, b.patch, b.even
+      local had = table.clone(exhausts)
+      table.clear(exhausts)
+      base.draw(scratch, specs)
+      local own = table.clone(exhausts)
+      table.clear(exhausts)
+      for _, one in had do
+        table.insert(exhausts, one)
+      end
+      b.rivets = scratch.rivets
+      local bend = scratch.bend
+      if bend then
+        -- (its moving parts are laid out as the design bends them; the
+        -- file is as it was finished, bent already)
+        b.bend, b.unbend = scratch.bend, scratch.unbend
+      end
+      for _, surface in read.surfaces do
+        Plates.Given(b, surface.kind, surface.points, surface.normals, surface.tags, surface.faces)
+      end
+      local engines: { Exhaust } = read.engines or own
+      for _, engine in engines do
+        exhaust(engine.at, engine.radius, engine.outline)
+      end
+      caster = caster or Shape.Cast(read.solid)
+      local inside = Remodel.Inside(caster :: Shape.Caster)
+      -- (Plates.Inside asks of a point as the design was before its bend)
+      Plates.Stands(b, if bend then function(p: vector): boolean
+        return inside(bend(p))
+      end else inside)
+    end
+    return out
   end
-  return designs[type]
+
+  -- Whether each hull's design has been asked whether it is drawn from a file.
+  local remodelAsked: { [string]: boolean } = {}
+
+  function designOf(type: string): Design?
+    local wait = pending[type]
+    if wait then
+      pending[type] = nil
+      local made = wait()
+      if made then
+        designs[type] = made
+      end
+    end
+    local design = designs[type]
+    if design and not remodelAsked[type] then
+      remodelAsked[type] = true
+      if Remodel.Has(type) then
+        design = remodelled(type, design)
+        designs[type] = design
+      end
+    end
+    return design
+  end
+
+  -- Whether a hull is drawn from a file (Game/View/Remodel), and which.
+  function Hull.Remodelled(type: string): string?
+    return if Remodel.Has(type) then Remodel.PathOf(type) else nil
+  end
+
+  -- A hull of the game's written out as a .glb, for Blender (Game/View/
+  -- Remodel; the hull browser's X): as it is finished, painted (so that
+  -- what is lit on it is there: bare metal leaves it out), at its real size,
+  -- its hardpoints and engines with it. To 'path', or cache/hulls-export/
+  -- <its id>.glb. Returns where it went, or nil and why not.
+  function Hull.Export(type: string, path: string?): (string?, string?)
+    local hull = Ships.byId[type]
+    if hull == nil then
+      return nil, `there is no hull called {type}`
+    end
+    local design = designOf(type)
+    if design == nil then
+      return nil, `{type} has no design`
+    end
+    -- (in a paint, any: what is lit on it is then built)
+    local made: Built? = (Hull :: any).Build(type, false, nil, Paints.paints[1].id)
+    if made == nil or made.surfaces == nil then
+      return nil, `{type} could not be built`
+    end
+    local yard: Look = design.look or Hull.looks[design.faction] or Hull.looks.civil
+    if yard.bare then
+      yard = Hull.looks[design.faction] or Hull.looks.civil
+    end
+    local colours: { [number]: { number } } = {
+      [Plates.PLATING] = yard.plating, [Plates.PATCH] = yard.patch, [Plates.FRAME] = yard.frame, [Plates.GLOW] = yard.glow,
+      [Plates.TRIM] = yard.trim, [Plates.FIRE] = yard.fire or yard.glow, [Plates.LAMP_RED] = { 1, 0.1, 0.1 },
+      [Plates.LAMP_GREEN] = { 0.1, 1, 0.2 }, [Plates.LAMP_WHITE] = { 1, 1, 1 },
+    }
+    local where = path or `{Remodel.OUT}{type}.glb`
+    local ok, why = Remodel.Write(type, {
+      surfaces = made.surfaces :: { { mesh: Mesh, kind: string } }, turrets = made.turrets, launchers = made.launchers,
+      engines = made.engines, metres = hull.radius / made.radius, colours = colours,
+    }, where)
+    if not ok then
+      return nil, why
+    end
+    return where, nil
+  end
 end
+
 
 -- What a hull with no design of its own is shown carrying: its
 -- faction's kind of gun and launchers, of the size its class is for.
@@ -5348,6 +5465,9 @@ export type Built = {
   -- asked for (Hull.Ghost).
   meshes: { Mesh },
   ghost: Model?,
+  -- (and each by how it is lit, "plates", "skin" or "apart", for writing
+  -- it out: Hull.Export)
+  surfaces: { { mesh: Mesh, kind: string } }?,
   -- (its moving parts, where they were asked for: Hull.Mover)
   movers: { Mover }?,
   -- (no trail in warp either: Design's 'quiet')
@@ -5599,7 +5719,7 @@ function Hull.Build(type: string, pirate: boolean?, rank: number?, paint: string
   end
   local result: Built = { model = model, radius = radius * grow, turrets = hardpointsOut(design.turrets, grow),
     launchers = hardpointsOut(design.launchers, grow), fit = design.fit, engines = exhaustsOut(grow), glow = look.fire or look.glow,
-    lower = lower, upper = upper, hanging = hanging, meshes = meshes,
+    lower = lower, upper = upper, hanging = hanging, meshes = meshes, surfaces = b.surfaces,
     movers = if specs then moversOf(specs, look, b.bend) else nil, quiet = design.quiet, inbuilt = design.inbuilt }
   -- (a telescope's tip, right out, and its lamp: Movers' 'telescope')
   local middle = (lower + upper) * 0.5

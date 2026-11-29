@@ -25,9 +25,18 @@ export type Part = {
   glows: boolean?,
   points: { number },
   faces: { number },
+  -- (as a .glb gives them, where it does: the way each point looks, three
+  -- numbers to a point, and its place on a picture, two)
+  normals: { number }?,
+  uvs: { number }?,
 }
 
-export type Shape = { parts: { Part } }
+-- A thing in the file that is not a mesh (a .glb's empty), or that is:
+-- its name, and where it is, how it is turned and how big, as sixteen
+-- numbers a column at a time; 'parent' is the name of what it hangs on.
+export type Node = { name: string, place: { number }, parent: string?, mesh: boolean }
+
+export type Shape = { parts: { Part }, nodes: { Node }? }
 
 -- A hull's paints, as its shader numbers them (material/hull.jsl).
 Shape.PLATING, Shape.PATCH, Shape.FRAME, Shape.LIT, Shape.TRIM, Shape.FIRE = 0, 1, 2, 3, 4, 5

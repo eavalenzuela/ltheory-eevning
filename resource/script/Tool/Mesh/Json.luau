@@ -1,6 +1,7 @@
 --!strict
 -- JSON, read: enough of it for the files other programs write (a glTF's
--- account of itself). An object is a table by key, an array a table by
+-- account of itself); and written (Json.Encode), for the files this one
+-- writes for them (Tool/Mesh/Glb's Write). An object is a table by key, an array a table by
 -- place, and null is nil, so a null in an array ends it, as Luau has it.
 -- What is not JSON is an error that says where.
 
@@ -160,6 +161,84 @@ function Json.Decode(text: string): any
     fail("more after the end")
   end
   return out
+end
+
+-- A value as JSON. A table with anything at [1] (or marked by Json.ARRAY)
+-- is an array; any other table an object, its keys in order (so the same
+-- value is always the same text). Numbers whole are written whole.
+Json.ARRAY = setmetatable({} :: { [any]: boolean }, { __mode = "k" })
+
+-- An empty array (an empty table is otherwise an object).
+function Json.Array(items: { any }?): { any }
+  local out = items or {}
+  Json.ARRAY[out] = true
+  return out
+end
+
+local function quoted(s: string): string
+  return '"' .. string.gsub(s, '[%c"\\]', function(c: string): string
+    if c == '"' then
+      return '\\"'
+    elseif c == "\\" then
+      return "\\\\"
+    elseif c == "\n" then
+      return "\\n"
+    end
+    return string.format("\\u%04x", string.byte(c))
+  end) .. '"'
+end
+
+function Json.Encode(value: any): string
+  local parts: { string } = {}
+  local function put(v: any)
+    local kind = type(v)
+    if v == nil then
+      table.insert(parts, "null")
+    elseif kind == "boolean" then
+      table.insert(parts, if v then "true" else "false")
+    elseif kind == "number" then
+      if v ~= v or v == math.huge or v == -math.huge then
+        error("Json: a number that JSON cannot hold", 0)
+      elseif v == math.floor(v) and math.abs(v) < 2 ^ 53 then
+        table.insert(parts, string.format("%d", v))
+      else
+        table.insert(parts, string.format("%.9g", v))
+      end
+    elseif kind == "string" then
+      table.insert(parts, quoted(v))
+    elseif kind == "table" then
+      if v[1] ~= nil or Json.ARRAY[v] then
+        table.insert(parts, "[")
+        for index, item in ipairs(v) do
+          if index > 1 then
+            table.insert(parts, ",")
+          end
+          put(item)
+        end
+        table.insert(parts, "]")
+      else
+        local keys: { string } = {}
+        for key in v do
+          table.insert(keys, tostring(key))
+        end
+        table.sort(keys)
+        table.insert(parts, "{")
+        for index, key in keys do
+          if index > 1 then
+            table.insert(parts, ",")
+          end
+          table.insert(parts, quoted(key))
+          table.insert(parts, ":")
+          put(v[key])
+        end
+        table.insert(parts, "}")
+      end
+    else
+      error(`Json: a {kind} cannot be written`, 0)
+    end
+  end
+  put(value)
+  return table.concat(parts)
 end
 
 return Json

@@ -61,6 +61,11 @@
 --                  again; Left and Right step its seed, P its paint
 --   K              keep this one: its line goes in cache/hulls-kept.txt
 --                  (for a hull found by name, as a line of seeds.txt)
+--   X              export the hull found by name, as the game draws it,
+--                  for Blender: cache/hulls-export/<its id>.glb (Game/
+--                  View/Remodel says what is in it). Put back in
+--                  resource/model/hulls/<its id>.glb, the hull is drawn
+--                  from that file, here and in the game
 --   Space          stop it turning, or start it
 --   right-drag turns it, the wheel moves in and out
 --
@@ -69,16 +74,19 @@
 -- same draws through Game/View/Hull (Hull.Grown).
 
 local AppShell = require("@lt/AppShell")
+local Colors = require("@lt/Colors")
 local Arms = require("@lt/Game/View/Arms")
 local Components = require("@lt/Widget/Components")
 local Craft = require("@lt/Game/View/Craft")
 local Effects = require("@lt/Game/View/Effects")
 local Generate = require("@lt/Item/ShipType/Generate")
 local Hull = require("@lt/Game/View/Hull")
+local Icons = require("@lt/Icons")
 local Movers = require("@lt/Game/View/Movers")
 local Im = require("@lt/Game/UI/Im")
 local SceneView = require("@lt/SceneView")
 local Ships = require("@lt/Core/Data/Ships")
+local Theme = require("@lt/Game/UI/Theme")
 
 -- How big a hull is drawn, whatever it is.
 local RADIUS = 1000
@@ -304,6 +312,14 @@ return AppShell.Create(function(): Widget
       built, why = ship(as)
       fitted = if built then `as a {as.name} of {as.metres} m: {as.turrets} turrets, {as.launchers} launchers, {#built.engines} engines`
         else `as a {as.name}: no room ({why})`
+    end
+    -- (a hull found by name that is drawn from a file is shown as the game draws it)
+    local was = listed
+    local remodel = if was and role == nil then Hull.Remodelled(was.name) else nil
+    if was and remodel then
+      built = Hull.Build(was.name)
+      fitted = if built then `from {remodel}: {#built.turrets} turrets, {#built.launchers} launchers, {#built.engines} engines`
+        else `{remodel} could not be built`
     end
     dim = PAINTS[paint] == "bare" and role == nil
     local plain = `{seed}:{size}:{paint}:{style}:{asym}:{detailWords()}`
@@ -797,9 +813,17 @@ return AppShell.Create(function(): Widget
         search(query)
       end
       local foot = w.pos.y + w.size.y - 54
-      Im.Text("Left / Right: seed      Down / Up: ten seeds      R: random      B: broad only      [ / ]: size      S: style      A: sides alike or not      P: paint      F: as a ship      1-9: detail      , .: its seed      M: fins symmetric      W C E O: warp, scan, ewar, mode      G: small craft      K: keep      Space: turn",
+      Im.Text("Left / Right: seed      Down / Up: ten seeds      R: random      B: broad only      [ / ]: size      S: style      A: sides alike or not      P: paint      F: as a ship      1-9: detail      , .: its seed      M: fins symmetric      W C E O: warp, scan, ewar, mode      G: small craft      K: keep      X: export      Space: turn",
         x, foot, 15, Im.DIM)
       Im.Text("right-drag turns it, the wheel moves in and out", x, foot + 22, 15, Im.DIM)
+      -- The pointer, as the game draws it: the engine hides the system's
+      -- own, and every app draws its own. (Not in a script's run, whose
+      -- pictures must not depend on where the mouse is.)
+      if not Host.scripted then
+        local at = Cursor_Get()
+        Icon_Draw(Icons.Cursors.Pointer(), at + vector.create(1, 1), 14 * Theme.scale, vector.create(0, 0, 0), 0.8)
+        Icon_Draw(Icons.Cursors.Pointer(), at, 14 * Theme.scale, 4 * Colors.Primary, 0.9)
+      end
     end,
     PostUpdate = function(_, w: Widget)
       -- (nothing is a key while the search box is being typed in)
@@ -853,6 +877,15 @@ return AppShell.Create(function(): Widget
       if Key_Pressed(Key_E()) then doing.ewar = not doing.ewar end
       if Key_Pressed(Key_O()) then doing.mode = not doing.mode end
       if Key_Pressed(Key_K()) then keep() end
+      if Key_Pressed(Key_X()) then
+        local was = listed
+        if was then
+          local path, why = Hull.Export(was.name)
+          note = if path then `exported {was.name}: {path}` else `could not export {was.name}: {tostring(why)}`
+        else
+          note = "find a hull by name (the search box) to export it"
+        end
+      end
       show()
 
       local dt = FrameTimer_Get()

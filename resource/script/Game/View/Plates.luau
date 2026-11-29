@@ -121,6 +121,13 @@ export type Builder = {
   -- where a point of the thing as drawn goes, and the way back.
   bend: ((p: vector) -> vector)?,
   unbend: ((p: vector) -> vector)?,
+  -- Surfaces given whole, as they were finished (Plates.Given: a hull
+  -- brought back from a file, Game/View/Remodel): by kind, "plates",
+  -- "skin" or "apart", each a mesh and how many points it has.
+  given: { [string]: { mesh: Mesh, points: number } }?,
+  -- And once it is finished, every surface of it by kind, for whoever
+  -- writes it out (Game/View/Remodel's export).
+  surfaces: { { mesh: Mesh, kind: string } }?,
 }
 
 local ZERO = vector.create(0, 0, 0)
@@ -791,6 +798,54 @@ function Plates.Skin(b: Builder, part: number, points: { number }, faces: { numb
   b.kept += 1
 end
 
+-- A surface given whole, as it was when it was finished (a hull written
+-- out and brought back: Game/View/Remodel): its points, normals (kept
+-- as they are: a plate's bevels are in them, and the shader wears paint
+-- by them) and each point's paint and tone (as a plate's are, a paint's
+-- number and its tone after the point), faces of three counted from 1,
+-- going round anticlockwise seen from outside. 'kind' is how it is
+-- lit: "plates" as plates are (worn along their bevels), "skin" as a
+-- smooth skin, or "apart", a skin that does not shelter the rest. In a
+-- wreck, as Plates.Skin has it; left bare, nothing lit.
+function Plates.Given(b: Builder, kind: string, points: { number }, normals: { number }, tags: { number }, faces: { number })
+  local given: { [string]: { mesh: Mesh, points: number } } = b.given or {}
+  b.given = given
+  local into = given[kind]
+  if into == nil then
+    into = { mesh = Mesh_Create(), points = 0 }
+    given[kind] = into
+  end
+  local mesh, base = into.mesh, into.points
+  for at = 1, #points, 3 do
+    local index = (at - 1) // 3
+    Mesh_AddVertex(mesh, vector.create(points[at], points[at + 1], points[at + 2]),
+      vector.create(normals[at], normals[at + 1], normals[at + 2]), 1, tags[index + 1])
+  end
+  into.points += #points // 3
+  local ruin = b.ruin
+  for at = 1, #faces, 3 do
+    local a, c, d = faces[at], faces[at + 1], faces[at + 2]
+    local keep = true
+    if (ruin or b.bare) and lit(tags[a]) then
+      keep = false
+    elseif ruin then
+      local x = (points[3 * a - 2] + points[3 * c - 2] + points[3 * d - 2]) / 3
+      local y = (points[3 * a - 1] + points[3 * c - 1] + points[3 * d - 1]) / 3
+      local z = (points[3 * a] + points[3 * c] + points[3 * d]) / 3
+      local patch = math.floor(x * 7) * 12.9898 + math.floor(y * 7) * 78.233 + math.floor(z * 7) * 37.719 + b.seed
+      local ragged = (math.sin(patch) * 43758.5453) % 1
+      local lost = (math.sin(patch * 1.7 + 4.1) * 43758.5453) % 1
+      z += (ragged - 0.5) * 0.3
+      keep = z >= ruin.from and z < ruin.to and lost >= ruin.loss
+    end
+    -- (the engine's faces go round the other way)
+    if keep then
+      Mesh_AddTriangle(mesh, base + a - 1, base + d - 1, base + c - 1)
+    end
+  end
+  b.kept += 1
+end
+
 -- Something has been built that a thing can stand on, which says for
 -- itself whether a point is inside it (a closed skin of somebody
 -- else's making).
@@ -978,6 +1033,19 @@ function Plates.Finish(b: Builder, look: Look, sheets: number?, metres: number?)
     }))
   end
   local mesh = PlateMesh_GetMesh(b.big)
+  -- (what was given whole, by kind: each lit by itself)
+  local givens: { { mesh: Mesh, kind: string } } = {}
+  local given = b.given
+  if given then
+    for _, kind in { "plates", "skin", "apart" } do
+      local one = given[kind]
+      if one then
+        table.insert(givens, { mesh = one.mesh, kind = kind })
+      end
+    end
+  end
+  local surfaces: { { mesh: Mesh, kind: string } } = { { mesh = mesh, kind = "plates" } }
+  b.surfaces = surfaces
 
   -- (bare, it is the engine's own metal and nothing else, at the size
   -- that metal's grain is right for)
@@ -985,8 +1053,14 @@ function Plates.Finish(b: Builder, look: Look, sheets: number?, metres: number?)
     local scale = b.scale
     if scale and scale ~= 1 then
       Mesh_Scale(mesh, vector.create(scale, scale, scale))
+      for _, one in givens do
+        Mesh_Scale(one.mesh, vector.create(scale, scale, scale))
+      end
     end
     Mesh_ComputeOcclusion(mesh)
+    for _, one in givens do
+      Mesh_ComputeOcclusion(one.mesh)
+    end
     local metal = Model_Create()
     -- (the engine's metal, measured in metres: its panels a frigate's
     -- size on any hull, where how big it is drawn is known)
@@ -998,6 +1072,9 @@ function Plates.Finish(b: Builder, look: Look, sheets: number?, metres: number?)
     if metres then
       local measure = Model_Create()
       Model_Add(measure, mesh, material)
+      for _, one in givens do
+        Model_Add(measure, one.mesh, material)
+      end
       local box = Renderable_GetBound(measure)
       local size = box.upper - box.lower
       local round = math.max(size.x, size.y, size.z) / 2
@@ -1016,9 +1093,19 @@ function Plates.Finish(b: Builder, look: Look, sheets: number?, metres: number?)
       end
       Mesh_ComputeOcclusion(lofted)
       Model_Add(metal, lofted, material)
+      table.insert(surfaces, { mesh = lofted, kind = "skin" })
+    end
+    local meshes = { mesh }
+    for _, one in givens do
+      Model_Add(metal, one.mesh, material)
+      table.insert(meshes, one.mesh)
+      table.insert(surfaces, one)
     end
     local box = Renderable_GetBound(metal)
-    return metal, box.lower, box.upper, { mesh }
+    return metal, box.lower, box.upper, meshes
+  end
+  for _, one in givens do
+    Mesh_ComputeOcclusion(one.mesh)
   end
   Mesh_ComputeOcclusion(mesh)
 
@@ -1039,6 +1126,9 @@ function Plates.Finish(b: Builder, look: Look, sheets: number?, metres: number?)
       probe = Model_Create()
       for _, lofted in { b.skin :: Mesh?, b.apart :: Mesh? } do
         Model_Add(probe, lofted, Material_Metal())
+      end
+      for _, one in givens do
+        Model_Add(probe, one.mesh, Material_Metal())
       end
       box = Renderable_GetBound(probe)
     end
@@ -1080,7 +1170,8 @@ function Plates.Finish(b: Builder, look: Look, sheets: number?, metres: number?)
   end
 
   local model = Model_Create()
-  Model_AddShell(model, mesh, painted(false))
+  local plated: ShaderInstance = painted(false)
+  Model_AddShell(model, mesh, plated)
   local meshes = { mesh }
   local smooth: ShaderInstance? = nil
   for _, lofted in { b.skin :: Mesh?, b.apart :: Mesh? } do
@@ -1091,6 +1182,20 @@ function Plates.Finish(b: Builder, look: Look, sheets: number?, metres: number?)
     smooth = smooth or painted(true)
     Model_AddShell(model, lofted, smooth :: ShaderInstance)
     table.insert(meshes, lofted :: Mesh)
+    table.insert(surfaces, { mesh = lofted :: Mesh, kind = if lofted == b.apart then "apart" else "skin" })
+  end
+  -- (and what was given whole, plates lit as plates and skins as skins)
+  for _, one in givens do
+    local shader: ShaderInstance
+    if one.kind == "plates" then
+      shader = plated
+    else
+      smooth = smooth or painted(true)
+      shader = smooth :: ShaderInstance
+    end
+    Model_AddShell(model, one.mesh, shader)
+    table.insert(meshes, one.mesh)
+    table.insert(surfaces, one)
   end
   local bound = Renderable_GetBound(model)
   -- (and the sheets counted from the hull's size as it is drawn)
