@@ -298,6 +298,7 @@ return AppShell.Create(function(): Widget
     return made
   end
   local query = ""          -- what is in the search box
+  local handed = false      -- a script has given the window to a person
   local found = 0           -- which of the hulls it fits was gone to last
   local lastSearch = ""     -- and for which words
   local listed: Hull.SeedLine? = nil   -- the hull of the list gone to by name, while it is what is shown
@@ -735,6 +736,12 @@ return AppShell.Create(function(): Widget
   end
 
   _G.Hulls = {
+    -- A script that opened the browser on something for a person to work
+    -- on hands it over: the pointer is drawn again (Host.scripted is
+    -- fixed when the app loads).
+    HandOver = function()
+      handed = true
+    end,
     -- Place parts on a hull of the game by name (T), as a person does with
     -- the mouse; 'what' then: "bake", "save", "open", "done", or "tool N"
     -- for the kind of part a click puts down. The parts as words: each
@@ -1503,8 +1510,9 @@ return AppShell.Create(function(): Widget
       end
       -- The pointer, as the game draws it: the engine hides the system's
       -- own, and every app draws its own. (Not in a script's run, whose
-      -- pictures must not depend on where the mouse is.)
-      if not Host.scripted then
+      -- pictures must not depend on where the mouse is, unless the
+      -- script has handed the window over: Hulls.HandOver.)
+      if not Host.scripted or handed then
         local at = Cursor_Get()
         Icon_Draw(Icons.Cursors.Pointer(), at + vector.create(1, 1), 14 * Theme.scale, vector.create(0, 0, 0), 0.8)
         Icon_Draw(Icons.Cursors.Pointer(), at, 14 * Theme.scale, 4 * Colors.Primary, 0.9)

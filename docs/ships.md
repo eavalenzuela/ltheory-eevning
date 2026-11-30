@@ -183,7 +183,7 @@ the hull browser (`bin/launch hulls`), which makes this page again, or set it in
 
 | Image | Name | Type | Role | Bonuses | Faction | Final asset |
 |---|---|---|---|---|---|---|
-| ![Cairn](ships/frigate.cairn.jpg) | **Cairn** | Frigate | Drowned hybrid frigate with a cloak built in: guns that hit harder and reach farther. | per level: 5% more hybrid damage<br>per level: hybrid turrets reach 10% farther | Drowned |  |
+| ![Cairn](ships/frigate.cairn.jpg) | **Cairn** | Frigate | Drowned hybrid frigate with a cloak built in: guns that hit harder and reach farther. | per level: 5% more hybrid damage<br>per level: hybrid turrets reach 10% farther | Drowned | Yes |
 | ![Charon](ships/frigate.charon.jpg) | **Charon** | Frigate | Drowned hybrid frigate with a cloak built in: guns that fire faster, on a sturdy hull. | per level: hybrid turrets fire 5% faster<br>per level: 5% more hull | Drowned |  |
 | ![Gravestone](ships/destroyer.gravestone.jpg) | **Gravestone** | Destroyer | Drowned hybrid destroyer with a cloak built in: six guns that reach half as far again. | per level: 5% more hybrid damage<br>per level: 5% more hull<br>hybrid turrets reach half as far again | Drowned |  |
 | ![Casket](ships/cruiser.casket.jpg) | **Casket** | Cruiser | Drowned hybrid cruiser with a cloak built in, flying a Trident drone that is stronger for it. | its Trident does 15% more damage<br>its Trident has 25% more shield, armour and hull<br>per level: 5% more hybrid damage<br>per level: hybrid turrets reach 10% farther | Drowned |  |
