@@ -2331,7 +2331,7 @@ suite:Case("an assassination the pilot struck counts whoever gives the last blow
       works += 1
     end
   end
-  t.eq(works, #Assault.WORKS[1])
+  t.eq(works, #Assault.KILL_WORKS[1])
   -- (Tactical/Combat marks it so when a shot of the pilot's lands on the mark)
   mission.struck = true
   Aftermath.Destroy(state, mission.mark, 0, game.events)

@@ -176,18 +176,25 @@ Assault.KILL_LEVELS = 4
 -- camp's chief is graded, with less company than a camp has: the first
 -- went by a third level's ships, and a destroyer could not live through it)
 Assault.KILL_CLASS = { "frigate", "destroyer", "cruiser", "battlecruiser" }
-Assault.KILL_TARGETS = { "raider", "jackal", "marauder", "brigand" }
-Assault.KILL_ESCORTS = { { "scout" }, { "raider", "scout" }, { "jackal", "scout" }, { "marauder", "jackal" } }
-Assault.KILL_DROWNED = { [3] = "drowned.keeper", [4] = "drowned.coffin" } :: { [number]: string }
-Assault.KILL_DROWNED_ESCORTS = { [3] = { "drowned.casket", "drowned.gravestone", "drowned.cairn" },
-  [4] = { "drowned.casket", "drowned.casket", "drowned.gravestone" } } :: { [number]: { string } }
+Assault.KILL_TARGETS = { "scout", "jackal", "jackal", "marauder" }
+Assault.KILL_ESCORTS = { { "scout" }, { "raider", "scout" }, { "scout", "scout" }, { "jackal", "scout" } }
+Assault.KILL_DROWNED = { [4] = "drowned.casket" } :: { [number]: string }
+Assault.KILL_DROWNED_ESCORTS = { [4] = { "drowned.cairn" } } :: { [number]: { string } }
 -- (an officer's company: their own people's ships, of these classes)
-Assault.KILL_OFFICER_ESCORTS = { { "frigate" }, { "frigate", "frigate" }, { "destroyer", "frigate" }, { "cruiser", "destroyer" } }
+Assault.KILL_OFFICER_ESCORTS = { {}, { "frigate", "frigate" }, { "frigate" }, { "destroyer" } }
 -- (and the agent's people's ships the target is fighting, in a battle: fewer than the target's company, and smaller)
 Assault.KILL_ALLIES = { { "frigate" }, { "frigate", "frigate" }, { "destroyer", "frigate" }, { "cruiser", "destroyer" } }
 Assault.SETUPS = { "mining", "structure", "battle" }
+-- (what stands at an outpost a mark is found by: what a camp keeps its
+-- goods in, and nothing that fires; a camp's guns beside a captain were
+-- more than the cruiser the third level is for could live through)
+Assault.KILL_WORKS = { { "cache" }, { "cache", "cache" }, { "depot" }, { "depot", "cache" } }
 -- What an assassination pays beside what the same ships would as a camp's keepers.
 Assault.KILL_PAY = 1.6
+-- (and the grade a mark is of, by level: a veteran to the third, a captain
+-- at the fourth. A captain's Jackal at the third outfought a cruiser fitted
+-- with the best there is, time and again: Tactical/Assault.spec)
+Assault.KILL_GRADE = { 1, 1, 1, 2 }
 
 Assault.AIMS = { "clear", "raze", "chief", "fetch" }
 local ODDS = { 0.3, 0.2, 0.25, 0.25 }
@@ -469,12 +476,13 @@ function Assault.KillTarget(state: State.State, system: number, rng: Rng.Rng, le
     local leader = Captains.Pick(state, system, Rng.Int(rng, 1000000))
     local kind = Pirates.kindById[waves[1][1]]
     local short = if kind then (string.gsub(kind.name, "^Pirate ", "")) else "Pirate"
-    return Captains.Called(leader, Assault.CHIEF[level] or 1, short), leader.id
+    return Captains.Called(leader, Assault.KILL_GRADE[level] or 1, short), leader.id
   end
   return Assault.KillName(rng, target), nil
 end
 
 -- A kind of ship a wave names: a pirate's, or a people's hull.
+-- (and the same, to anybody: Tactical/Assault.spec's fights of a level)
 local function kindOf(id: string): Pirates.Kind
   local known = Pirates.kindById[id]
   if known then
@@ -488,6 +496,7 @@ local function kindOf(id: string): Pirates.Kind
   end
   return Pirates.kindById.raider
 end
+Assault.KindOf = kindOf
 
 -- What a job of an aim counts: the ships of the camp, what it is built
 -- of, the one chief, or the crates to bring back.
@@ -853,7 +862,7 @@ local function comes(state: State.State, mission: State.Mission, system: number,
     local chief = mission.aim == "chief" and mission.wave == #mission.waves and index == 1
     -- (and an assassination's target is the first of its one wave: by name, and it stays to fight)
     local mark = mission.aim == "kill" and index == 1
-    local grade = if chief or mark then Assault.CHIEF[mission.level] or 1 else 0
+    local grade = if mark then Assault.KILL_GRADE[mission.level] or 1 elseif chief then Assault.CHIEF[mission.level] or 1 else 0
     local ball = Pirates.Spawn(state, Pirates.Graded(kindOf(kind), grade), system, x + out * math.cos(angle),
       y + Rng.Float(rng, -3000, 3000), z + out * math.sin(angle), home)
     if mark then
@@ -991,7 +1000,7 @@ function Assault.Step(state: State.State, events: { Event })
     if mission.wave == 0 then
       local rng = Rng.For(state.historySeed, mission.id, 79)
       if mission.setup == "structure" then
-        local works = Assault.WORKS[math.clamp(mission.level, 1, #Assault.WORKS)]
+        local works = Assault.KILL_WORKS[math.clamp(mission.level, 1, #Assault.KILL_WORKS)]
         local turn = Rng.Float(rng, 0, 2 * math.pi)
         for index, kind in works do
           local angle = turn + (index - 1) * 2 * math.pi / #works

@@ -93,7 +93,7 @@ end
 -- kilometres off from the first, firing if it can, and is destroyed
 -- when the last of the waves is: whoever flies is gone for first.
 local function fight(hullId: string, level: number, orbit: number, waves: { { string } }, works: { string }?, tier: string?,
-  seed: number?): (boolean, number)
+  seed: number?, grade: number?): (boolean, number)
   local game = Core.New({ galaxySeed = 1, historySeed = seed or 1, peaceful = true })
   local state = game.state
   -- (the plain skills, every one at the level: not the crafts of a trade, which nothing is laid out on the
@@ -149,15 +149,21 @@ local function fight(hullId: string, level: number, orbit: number, waves: { { st
   -- (the waves in turn, and then, with nobody left flying, what stands)
   for round = 1, #waves + (if #standing > 0 then 1 else 0) do
     for n, kind in waves[round] or {} :: { string } do
-      Pirates.Spawn(state, Pirates.kindById[kind], me.system, me.x + 30000 * math.cos(2.1 * n), me.y, me.z + 30000 * math.sin(2.1 * n),
+      -- (an assassination's mark: the first of the first wave, graded as the job grades them; and a navy's hull for
+      -- a deserter's or an officer's company: Assault.KindOf)
+      local graded = if grade and round == 1 and n == 1 then grade else 0
+      Pirates.Spawn(state, Pirates.Graded(Assault.KindOf(kind), graded), me.system, me.x + 30000 * math.cos(2.1 * n), me.y, me.z + 30000 * math.sin(2.1 * n),
         me.grid)
     end
-    local engaged = 0
+    local engaged, held = 0, 0
     for _ = 1, 3000 do
       if state.player.ship ~= id or state.balls[id] == nil then
         return false, 0
       end
       local nearest: number, least = 0, math.huge
+      -- (an assassination's fight goes for the nearest, as a camp's does, but keeps to what it is on unless
+      -- another is nearer by a kilometre: two frigates circling a depot at one range had the nearest change
+      -- hands every moment, and nothing was ever finished. The camps' fights go by the nearest, as always)
       for _, other in state.pilotIds do
         local ball = state.balls[other]
         local flies = Ships.byId[state.ships[other].type].class ~= "works"
@@ -165,6 +171,12 @@ local function fight(hullId: string, level: number, orbit: number, waves: { { st
           nearest, least = other, Space.Distance(ball :: any, me :: any)
         end
       end
+      local heldBall = state.balls[held]
+      if grade and held ~= 0 and nearest ~= held and heldBall and heldBall.grid == me.grid
+        and Space.Distance(heldBall :: any, me :: any) < least + 1000 then
+        nearest = held
+      end
+      held = nearest
       if nearest == 0 then
         break
       end
@@ -323,6 +335,65 @@ suite:Case("a ship of the class a level is for razes a camp of that level as it 
     table.insert(lines, `{(string.match(hull, "^%a+"))} L{level}: {table.concat(line, ", ")}`)
   end
   print("     raze: " .. table.concat(lines, "; "))
+end)
+
+-- An assassination of each level (Assault.Mark): every kind of mark and
+-- their company, found in the open (mining, or in a fight without the
+-- help of the agent's people, which is the worse of it) and among the
+-- works of a camp (an outpost), flown by the class the level is for,
+-- with the three sets of modules, as a camp is (the owner's rule,
+-- 2026-11-18). The mark is graded as the job grades them.
+suite:Case("a ship of the class a level is for kills an assassination's mark of that level, whoever they are and wherever found", function(t)
+  local lines: { string } = {}
+  for level = 1, Assault.KILL_LEVELS do
+    local ship = FOR[level]
+    type Mark = { what: string, wave: { string } }
+    local marks: { Mark } = {}
+    local class = Assault.KILL_CLASS[level]
+    local rogue = { `warship:vessari:{class}` }
+    for _, each in Assault.KILL_ESCORTS[level] do
+      table.insert(rogue, each)
+    end
+    local officer = { `warship:talmar:{class}` }
+    for _, each in Assault.KILL_OFFICER_ESCORTS[level] do
+      table.insert(officer, `warship:talmar:{each}`)
+    end
+    local pirate = { Assault.KILL_TARGETS[level], table.unpack(Assault.KILL_ESCORTS[level]) }
+    table.insert(marks, { what = "pirate", wave = pirate })
+    table.insert(marks, { what = "rogue", wave = rogue })
+    table.insert(marks, { what = "officer", wave = officer })
+    if Assault.KILL_DROWNED[level] then
+      table.insert(marks, { what = "drowned", wave = { Assault.KILL_DROWNED[level], table.unpack(Assault.KILL_DROWNED_ESCORTS[level]) } })
+    end
+    local line: { string } = {}
+    for _, tier in TIERS do
+      local won, tried, worst = 0, 0, 1
+      local lost: { string } = {}
+      for _, mark in marks do
+        for _, works in { {}, Assault.KILL_WORKS[level] } :: { { string } } do
+          for _, seed in SEEDS do
+            local ok, left = fight(ship[1], ship[2], ship[3], { mark.wave }, if #works > 0 then works else nil, tier, seed,
+              Assault.KILL_GRADE[level])
+            tried += 1
+            won += if ok then 1 else 0
+            worst = if ok then math.min(worst, left) else worst
+            if not ok then
+              table.insert(lost, `{mark.what}{if #works > 0 then "+works" else ""}`)
+            end
+          end
+        end
+      end
+      table.insert(line, `{tier} {won}/{tried} least {math.floor(worst * 100)}%` .. (if #lost > 0 then ` (lost: {table.concat(lost, " ")})` else ""))
+      print(`     assassination L{level} {line[#line]}`)
+      if tier == "t2" then
+        t.ok(tried - won <= tried * TECH2_FAILS, `a {ship[1]} with tech 2 modules killed {won} of {tried} level {level} marks`)
+      elseif tier == "max" then
+        t.ok(tried - won <= tried * MAX_DIES, `a {ship[1]} with the best modules there are died in {tried - won} of {tried} level {level} marks`)
+      end
+    end
+    table.insert(lines, `{(string.match(ship[1], "^%a+"))} L{level}: {table.concat(line, ", ")}`)
+  end
+  print("     assassination: " .. table.concat(lines, "; "))
 end)
 
 suite:Case("a camp of a level has that level's packs, and a harder level's are worth more", function(t)
