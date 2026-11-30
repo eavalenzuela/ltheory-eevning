@@ -12,7 +12,7 @@ the hull browser (`bin/launch hulls`), which makes this page again, or set it in
 | Image | Name | Type | Role | Bonuses | Faction | Final asset |
 |---|---|---|---|---|---|---|
 | ![Akashi](ships/frigate.akashi.jpg) | **Akashi** | Frigate | Vessari missile frigate that hits from range: its missiles hit harder and fly farther, and its afterburner pushes it faster to keep its distance. | per level: 5% more missile damage<br>per level: missiles fly 10% longer<br>per level: an afterburner's speed bonus 5% greater | Vessari | Yes |
-| ![Kabuto](ships/frigate.kabuto.jpg) | **Kabuto** | Frigate | Vessari missile frigate built to brawl: its launchers fire faster and its armour repairers mend more. | per level: launchers fire 5% faster<br>per level: armour repairers mend 10% more<br>per level: an afterburner's speed bonus 5% greater | Vessari |  |
+| ![Kabuto](ships/frigate.kabuto.jpg) | **Kabuto** | Frigate | Vessari missile frigate built to brawl: its launchers fire faster and its armour repairers mend more. | per level: launchers fire 5% faster<br>per level: armour repairers mend 10% more<br>per level: an afterburner's speed bonus 5% greater | Vessari | Yes |
 | ![Kabuto Navy](ships/frigate.kabutonavy.jpg) | **Kabuto Navy** | Frigate (navy) | Navy issue of the Kabuto missile frigate, with a low slot more for armour. | per level: launchers fire 5% faster<br>per level: armour repairers mend 10% more<br>per level: an afterburner's speed bonus 5% greater | Vessari |  |
 | ![Kanau](ships/destroyer.kanau.jpg) | **Kanau** | Destroyer (tech 2) | Vessari tech 2 missile destroyer: the Nozomi with a quarter more armour, for holding a line of fire. | per level: 5% more missile damage<br>per level: armour resists 4% more of every kind of damage<br>missiles fly 50% longer<br>25% more armour | Vessari | Yes |
 | ![Nozomi](ships/destroyer.nozomi.jpg) | **Nozomi** | Destroyer | Vessari missile destroyer: four launchers whose missiles fly half as far again, on a hull whose armour resists more. | per level: 5% more missile damage<br>per level: armour resists 4% more of every kind of damage<br>missiles fly 50% longer | Vessari | Yes |
@@ -39,7 +39,7 @@ the hull browser (`bin/launch hulls`), which makes this page again, or set it in
 
 | Image | Name | Type | Role | Bonuses | Faction | Final asset |
 |---|---|---|---|---|---|---|
-| ![Battleaxe](ships/frigate.battleaxe.jpg) | **Battleaxe** | Frigate | Kethri laser frigate: three lasers that hit harder and use less capacitor. | per level: 5% more laser damage<br>per level: lasers use 10% less capacitor | Kethri |  |
+| ![Battleaxe](ships/frigate.battleaxe.jpg) | **Battleaxe** | Frigate | Kethri laser frigate: three lasers that hit harder and use less capacitor. | per level: 5% more laser damage<br>per level: lasers use 10% less capacitor | Kethri | Yes |
 | ![Battleaxe Navy](ships/frigate.battleaxenavy.jpg) | **Battleaxe Navy** | Frigate (navy) | Navy issue of the Battleaxe laser frigate, with a low slot more. | per level: 5% more laser damage<br>per level: lasers use 10% less capacitor | Kethri |  |
 | ![Gauntlet](ships/frigate.gauntlet.jpg) | **Gauntlet** | Frigate | Kethri frigate pairing lasers that fire faster and reach farther with a Vertical Launch Battery. | Vertical Launch Battery missiles do 25% more damage<br>per level: lasers fire 5% faster<br>per level: lasers reach 10% farther | Kethri | Yes |
 | ![Noxious](ships/destroyer.noxious.jpg) | **Noxious** | Interdictor (tech 2) | Kethri tech 2 interdictor: a Sentry built to hold ships where they are, its interdiction field wider and longer lasting. | Vertical Launch Battery missiles do 25% more damage<br>per level: 5% more laser damage<br>per level: lasers use 10% less capacitor<br>lasers reach half as far again | Kethri | Yes |
@@ -96,7 +96,7 @@ the hull browser (`bin/launch hulls`), which makes this page again, or set it in
 
 | Image | Name | Type | Role | Bonuses | Faction | Final asset |
 |---|---|---|---|---|---|---|
-| ![Knife](ships/frigate.knife.jpg) | **Knife** | Frigate | Orun hybrid frigate built to close in: fast, with webs that reach half as far again. | per level: 5% more hybrid damage<br>per level: 5% faster<br>stasis webs reach half as far again | Orun |  |
+| ![Knife](ships/frigate.knife.jpg) | **Knife** | Frigate | Orun hybrid frigate built to close in: fast, with webs that reach half as far again. | per level: 5% more hybrid damage<br>per level: 5% faster<br>stasis webs reach half as far again | Orun | Yes |
 | ![Knife Navy](ships/frigate.knifenavy.jpg) | **Knife Navy** | Frigate (navy) | Navy issue of the Knife hybrid frigate, with a low slot more. | per level: 5% more hybrid damage<br>per level: 5% faster<br>stasis webs reach half as far again | Orun |  |
 | ![Skinner](ships/frigate.skinner.jpg) | **Skinner** | Frigate | Orun hybrid frigate whose guns fire faster and reach farther. | per level: hybrid turrets fire 5% faster<br>per level: hybrid turrets reach 10% farther | Orun | Yes |
 | ![Skiver](ships/frigate.skiver.jpg) | **Skiver** | Black ops frigate (tech 2) | Orun tech 2 black ops frigate with a cloak built in: it closes unseen, then webs and guns. | per level: 5% more hybrid damage<br>per level: 5% faster<br>stasis webs reach half as far again | Orun |  |
