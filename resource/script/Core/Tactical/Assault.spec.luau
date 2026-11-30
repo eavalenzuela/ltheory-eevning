@@ -151,7 +151,9 @@ local function fight(hullId: string, level: number, orbit: number, waves: { { st
     for n, kind in waves[round] or {} :: { string } do
       -- (an assassination's mark: the first of the first wave, graded as the job grades them; and a navy's hull for
       -- a deserter's or an officer's company: Assault.KindOf)
-      local graded = if grade and round == 1 and n == 1 then grade else 0
+      -- (the first of the last wave: a camp's chief, as Tactical/Assault's comes() has them; an assassination's
+      -- mark is the first of its only wave)
+      local graded = if grade and round == #waves and n == 1 then grade else 0
       Pirates.Spawn(state, Pirates.Graded(Assault.KindOf(kind), graded), me.system, me.x + 30000 * math.cos(2.1 * n), me.y, me.z + 30000 * math.sin(2.1 * n),
         me.grid)
     end
@@ -297,6 +299,37 @@ suite:Case("a ship of the class a level is for comes through that level's camps 
     end
   end
   print("     assault: " .. table.concat(said, "; "))
+end)
+
+-- A camp whose job is its chief (Assault.AIMS' "chief"): the chief is
+-- the first of the last wave, of the grade the level says (a veteran at
+-- the first two, a captain after: Assault.CHIEF), as the game spawns
+-- them. The camps' own case above flies them ungraded.
+suite:Case("a ship of the class a level is for brings down a camp's chief of that level, graded as the level says", function(t)
+  local said: { string } = {}
+  for level, ship in FOR do
+    local line: { string } = {}
+    for _, tier in TIERS do
+      local wins, least, total = 0, 1, 0
+      for _, waves in camps(level) do
+        for _, seed in SEEDS do
+          total += 1
+          local won, left = fight(ship[1], ship[2], ship[3], waves, nil, tier, seed, Assault.CHIEF[level])
+          wins += if won then 1 else 0
+          least = if won then math.min(least, left) else least
+        end
+      end
+      table.insert(line, `{tier} {wins}/{total} least {math.floor(least * 100)}%`)
+      print(`     chief L{level} {line[#line]}`)
+      if tier == "t2" then
+        t.ok(total - wins <= total * TECH2_FAILS, `a {ship[1]} with tech 2 modules brought down {wins} of {total} level {level} chiefs`)
+      elseif tier == "max" then
+        t.ok(total - wins <= total * MAX_DIES, `a {ship[1]} with the best modules there are died in {total - wins} of {total} level {level} chief camps`)
+      end
+    end
+    table.insert(said, `{(string.match(ship[1], "^%a+"))} L{level}: {table.concat(line, ", ")}`)
+  end
+  print("     chief: " .. table.concat(said, "; "))
 end)
 
 -- (The job is what the camp is built of, which stands in its last room,
