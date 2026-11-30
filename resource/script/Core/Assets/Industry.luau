@@ -21,6 +21,7 @@ local Items = require("@lt/Core/Assets/Items")
 local Drones = require("@lt/Core/Data/Drones")
 local Modules = require("@lt/Core/Data/Modules")
 local Ores = require("@lt/Core/Data/Ores")
+local Production = require("@lt/Core/Assets/Production")
 local Rng = require("@lt/Core/Kernel/Rng")
 local State = require("@lt/Core/Kernel/State")
 local Ships = require("@lt/Core/Data/Ships")
@@ -654,6 +655,8 @@ function Industry.Step(state: State.State, events: { Event })
           level = if job.research == "material" then known.material else known.time, station = job.station })
       else
         Items.Add(state, job.product, job.quantity, job.station, "hangar")
+        -- (built by the pilot: it counts toward a production job for it taken before the job began)
+        Production.Built(state, job.product, job.quantity, job.started)
         table.insert(events, { kind = "JobDone", job = id, product = job.product, quantity = job.quantity, station = job.station })
       end
     end

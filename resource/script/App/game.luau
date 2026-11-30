@@ -2704,6 +2704,55 @@ function Debug.Assault(): (string, number, number, number, number, number, numbe
   return "", 0, 0, 0, 0, 0, 0, ""
 end
 
+-- The assassination in hand, if there is one (Tactical/Assault's "kill"):
+-- the name of its place, whether it is done (0 or 1), whether the pilot
+-- has struck the mark yet, the mark's name, what they were found doing,
+-- who they are, the job's aim ("lost" if somebody else got them), and
+-- the system the place is in.
+function Debug.Assassination(): (string, number, boolean, string, string, string, string, number)
+  for _, held in Core.Query.Missions(session.game).inHand do
+    local mission = held.mission
+    if held.line == "assassination" then
+      local place = Core.Query.Body(session.game, mission.site)
+      return if place then place.name else "?", mission.done, mission.struck == true, mission.name or "", mission.setup or "",
+        mission.target or "", mission.aim, mission.system
+    end
+  end
+  return "", 0, false, "", "", "", "", 0
+end
+
+-- The mark of the assassination in hand, as a line for a script to print:
+-- whether it is there, how far off, how whole, what it is after, and the
+-- pilot's ship's locks and state.
+function Debug.Hunt(): string
+  local state = session.game.state
+  local me = state.balls[state.player.ship]
+  for _, id in state.missionIds do
+    local mission = state.missions[id]
+    if mission.aim == "kill" or mission.type == "kill" then
+      local ball = state.balls[mission.mark]
+      local locks = {}
+      for _, lock in (if me then me.vitals.locks else {}) :: { any } do
+        table.insert(locks, tostring(lock.target))
+      end
+      local line = `mark={mission.mark} struck={mission.struck == true} done={mission.done} aim={mission.aim}`
+        .. ` me={if me then string.format("%.0f/%.0f/%.0f", me.vitals.shield, me.vitals.armor, me.vitals.hull) else "gone"}`
+        .. ` mode={if me then me.mode else "-"} locks={table.concat(locks, ",")}`
+      if ball and me then
+        local d = math.sqrt((ball.x - me.x) ^ 2 + (ball.y - me.y) ^ 2 + (ball.z - me.z) ^ 2)
+        line ..= string.format(" markAt=%.0fm grid=%s/%s hull=%.0f/%.0f/%.0f markMode=%s markTarget=%s", d, tostring(ball.grid),
+          tostring(me.grid), ball.vitals.shield, ball.vitals.armor, ball.vitals.hull, ball.mode, tostring(ball.target))
+      end
+      local hostiles = 0
+      for _, entry in Core.Query.Overview(session.game) do
+        hostiles += if entry.hostile and entry.onGrid then 1 else 0
+      end
+      return line .. ` hostiles={hostiles}`
+    end
+  end
+  return "no assassination"
+end
+
 -- A cheat, for a picture or a scripted fight: a pirate of a kind, as
 -- Tactical/Pirates names them ('raider', 'battery', ...), so far from
 -- the pilot's ship (3 km, if not said) and so far round it (radians).

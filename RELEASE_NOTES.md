@@ -6,6 +6,14 @@ release" and the ones under it as "Before that": write a release's
 section before publishing it. A section is a line beginning `## ` and
 the lines beginning `- ` under it.
 
+## Assassinations and production jobs
+
+- The Security agent has assassinations: a named mark at a place made for them, found mining, by an outpost, or in the middle of a fight with the agent's own people. Pirate captains, deserters in stolen navy hulls, enemy officers where there is a war near, and the Drowned. A ladder of four levels by standing, and now and then one of the day's jobs.
+- The mark stays and fights. It counts only if your own shots struck them; if somebody else gets them first, the job is lost, with nothing held against you. An officer's people think the worse of you for it.
+- A new Production agent hands you a blueprint copy with runs to spare and asks for so many of what it builds: five levels, from small modules to tech 2 ships. Only what you build after taking the job counts. The runs left over are yours to keep; at tech 2 the agent hands over the moon composites too.
+- Production jobs give longer to do: from three days to a fortnight, by how long the work takes to build. Given up or let lapse, the copy's unused runs go back.
+- The jobs page scrolls when there are more offers than fit, and opens taller. Every agent's job can now be swapped for another once a day.
+
 ## Who gives a job
 
 - The jobs page says who gives each job and what kind of agent they are, and each job in hand says who it is from.

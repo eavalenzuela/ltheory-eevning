@@ -82,12 +82,13 @@ suite:Case("a station offers three jobs a day, the same however often it is aske
     -- are their own cases)
     local offers: { State.Mission } = {}
     for _, offer in every do
-      if offer.level == 0 then
+      -- (the day's: from the first three agents, an assassination of the day among them now and then)
+      if offer.slot <= Missions.OFFERS then
         table.insert(offers, offer)
       end
     end
-    -- (and the seventh's defence jobs)
-    t.eq({ #offers, #every }, { Missions.OFFERS, Missions.OFFERS + 4 })
+    -- (and the seventh's defence jobs, the Security agent's first assassination, and the Production agent's first job)
+    t.eq({ #offers, #every }, { Missions.OFFERS, Missions.OFFERS + 6 })
     for _, offer in offers do
       kinds[offer.kind] = (kinds[offer.kind] or 0) + 1
       t.ok((offer.reward > 0 or offer.prize ~= nil) and offer.need > 0 and offer.standing > 0, `{Missions.Title(offer)} pays {offer.reward}`)
@@ -110,7 +111,7 @@ suite:Case("a station offers three jobs a day, the same however often it is aske
   end
   t.ok((kinds.bounty or 0) > 3 and (kinds.courier or 0) > 3 and (kinds.supply or 0) > 3, "a kind of job is hardly ever offered")
   t.eq(#Missions.Offers(newGame().state, 99999), 0)
-  t.eq(#Core.Query.Missions(newGame()).offers, 7)
+  t.eq(#Core.Query.Missions(newGame()).offers, 9)
 end)
 
 suite:Case("a job is taken at its station, once, and a pilot has five in hand at most", function(t)
@@ -236,7 +237,7 @@ suite:Case("a job abandoned costs standing, and jobs are in the save", function(
   local old, oldLength = Codec.Encode(file)
   local before = Core.Load(old, oldLength)
   t.eq({ #before.state.missionIds, before.state.missionsDone, Missions.Standing(before.state, "vessari") }, { 0, 0, 0 })
-  t.eq(#Core.Query.Missions(before).offers, 7)
+  t.eq(#Core.Query.Missions(before).offers, 9)
 end)
 
 -- The assaults a station offers, by level.
@@ -379,7 +380,8 @@ suite:Case("the fourth agent has an assault on a pirate camp, at each level the 
   t.ok((submit(game, { kind = "AcceptMission", actor = 0, what = offers[2].key })))
   t.eq({ #assaults(game, home), state.assaults[home] }, { 0, 1 })
   -- (and the one courier contract a galaxy of three systems has room for, and the four defence jobs)
-  t.eq(#Missions.Offers(state, home), Missions.OFFERS + 4 + 1 + 4, "the day's three are still offered, and the mining contracts")
+  t.eq(#Missions.Offers(state, home), Missions.OFFERS + 4 + 1 + 4 + Assault.KILL_LEVELS + 4,
+    "the day's three are still offered, and the mining contracts, the assassinations and the production jobs")
   local mine = state.missions[state.missionIds[1]]
   t.ok((submit(game, { kind = "AbandonMission", actor = 0, target = mine.id })))
   -- (giving it up cost standing: put that back, to see all four again)
@@ -2232,6 +2234,116 @@ suite:Case("the first agent has work from what is going on near: pirates massing
   state.pilots[them.id].captain = leader.id
   Aftermath.Destroy(state, them.id, state.player.ship, game.events)
   t.eq(held.done, 1)
+end)
+
+-- The Security agent's assassinations on offer at a station (their ladder).
+local function hits(game: Core.Game, station: number): { State.Mission }
+  local found: { State.Mission } = {}
+  for _, offer in Missions.Offers(game.state, station) do
+    if Missions.Line(offer) == "assassination" and offer.slot == Missions.HITS then
+      table.insert(found, offer)
+    end
+  end
+  return found
+end
+
+-- A game in which the home station's assassination of a level is of a
+-- mark found doing a thing ('setup'), in its own system, that job taken.
+local function contract(level: number, setup: string?): (Core.Game, State.Mission)
+  for seed = 1, 300 do
+    local game = newGame(seed)
+    local state = game.state
+    state.standings.vessari = Assault.STANDING[level]
+    local offer = hits(game, state.player.home)[level]
+    if offer and offer.system == 1 and (setup == nil or offer.setup == setup) then
+      assert(submit(game, { kind = "AcceptMission", actor = 0, what = offer.key }))
+      assert(submit(game, { kind = "Undock", actor = 0 }))
+      return game, state.missions[state.missionIds[1]]
+    end
+  end
+  error(`no history seed up to 300 has a level {level} assassination like that in the home system`)
+end
+
+suite:Case("the Security agent has assassinations: a ladder by standing, of a named mark, each paying more than the camp of its ships", function(t)
+  local game = newGame(1)
+  local state = game.state
+  state.standings.vessari = Assault.STANDING[4]
+  local offers = hits(game, state.player.home)
+  t.eq(#offers, Assault.KILL_LEVELS)
+  for level, offer in offers do
+    t.eq({ offer.aim, offer.level, offer.need, #offer.ends, offer.slot } :: { any }, { "kill", level, 1, 1, Missions.HITS } :: { any })
+    t.ok(offer.name ~= nil and offer.name ~= "", "a mark has a name")
+    t.ok(table.find(Assault.SETUPS, offer.setup or "") ~= nil, `found doing something: {tostring(offer.setup)}`)
+    t.eq(Missions.Division(offer.slot), "Security")
+    t.eq(offer.agent, Missions.Agent(state, state.player.home, 1), "the ladder is the Security agent's own")
+    t.ok(string.find(Missions.Title(offer), offer.name or "?", 1, true) ~= nil, Missions.Title(offer))
+    local camp = Assault.Pay(level, { { Assault.KILL_TARGETS[level], table.unpack(Assault.KILL_ESCORTS[level]) } }, "chief")
+    t.ok(offer.reward >= camp or offer.prize ~= nil, "an assassination pays more than a camp of its ships")
+  end
+  -- (and the Drowned only from the third level up; an officer only where there is a war near)
+  for seed = 1, 60 do
+    local other = newGame(seed)
+    other.state.standings.vessari = Assault.STANDING[4]
+    for _, offer in hits(other, other.state.player.home) do
+      t.ok(offer.target ~= "drowned" or offer.level >= 3, "the Drowned below the third level")
+      t.ok(offer.target ~= "officer" or (offer.enemy ~= nil and offer.enemy ~= ""), "an officer of nobody")
+    end
+  end
+end)
+
+suite:Case("an assassination's mark is there when the pilot comes, stays to fight, and counts only if the pilot struck them", function(t)
+  local game, mission = contract(2, "battle")
+  local state = game.state
+  t.ok(mission.site ~= 0, "taking it puts the place on the charts")
+  at(game, mission.site)
+  steps(game, 2)
+  t.ok(mission.mark ~= 0, "the mark should be there")
+  local pilot = state.pilots[mission.mark]
+  t.eq({ pilot.hunted, pilot.nerve } :: { any }, { mission.id, nil } :: { any })
+  t.eq(state.ships[mission.mark].name, mission.name)
+  -- (in a battle: a few of the agent's people's ships, fighting on the pilot's side)
+  local allies = 0
+  for _, id in state.pilotIds do
+    if state.pilots[id].home == mission.site and state.pilots[id].side == "player" then
+      allies += 1
+      t.eq(state.ships[id].owner, mission.faction)
+    end
+  end
+  t.eq(allies, #Assault.KILL_ALLIES[2])
+  -- Fallen to somebody else, never struck by the pilot: the job is lost, and nothing held against them.
+  local before = state.standings.vessari
+  Aftermath.Destroy(state, mission.mark, 0, game.events)
+  steps(game, 2)
+  t.eq(#state.missionIds, 0, "a mark somebody else got first loses the job")
+  t.eq(state.standings.vessari, before, "and costs no standing")
+end)
+
+suite:Case("an assassination the pilot struck counts whoever gives the last blow, and pays at the station", function(t)
+  local game, mission = contract(1, "structure")
+  local state = game.state
+  at(game, mission.site)
+  steps(game, 2)
+  t.ok(mission.mark ~= 0)
+  -- (what the camp is built of stands there too: the first level's works)
+  local works = 0
+  for _, id in state.pilotIds do
+    if state.pilots[id].home == mission.site and string.sub(state.ships[id].type, 1, 6) == "works." then
+      works += 1
+    end
+  end
+  t.eq(works, #Assault.WORKS[1])
+  -- (Tactical/Combat marks it so when a shot of the pilot's lands on the mark)
+  mission.struck = true
+  Aftermath.Destroy(state, mission.mark, 0, game.events)
+  steps(game, 2)
+  t.eq(mission.done, 1)
+  local ship = state.ships[state.player.ship]
+  local ok = Missions.Ready(state, ship, mission)
+  t.ok(not ok, "it is finished at the station")
+  goHome(game)
+  local before = state.wallet
+  t.ok((submit(game, { kind = "CompleteMission", actor = 0, target = mission.id })))
+  t.ok(state.wallet > before or mission.prize ~= nil, "it pays")
 end)
 
 return suite

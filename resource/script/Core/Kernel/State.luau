@@ -457,6 +457,9 @@ export type Pilot = {
   -- and whether it is on its way out now.
   nerve: number?,
   fleeing: boolean?,
+  -- The target of an assassination in hand (Tactical/Assault's "kill"):
+  -- the job's id, which is told when the pilot strikes it (Tactical/Combat).
+  hunted: number?,
   -- A ship of a faction's force at a front (Tactical/Fronts): the
   -- faction it fights for, what it is worth of the force's strength,
   -- and whether the pilot's side is its enemy too (they fired on its
@@ -977,6 +980,17 @@ export type Mission = {
   -- Who leads the camp, for a job to destroy its chief (Tactical/Captains);
   -- and who a bounty is on by name, for one on a captain sighted.
   captain: number?, name: string?,
+  -- An assassination (the aim "kill", Tactical/Assault): who the target
+  -- is ("pirate", "officer", "rogue", "drowned"), what they are found
+  -- doing ("mining", "structure", "battle"), the faction an officer is
+  -- of, and whether the pilot has struck them yet (it counts only so).
+  target: string?, setup: string?, enemy: string?, struck: boolean?,
+  -- A production job's (Assets/Production): the runs of the copy handed
+  -- over with it, what came beside it (the composites tech 2 calls for),
+  -- and how long the pilot has, in ticks (Missions.LIMIT, if not said).
+  -- 'type' is what is to be built, 'need' how many, 'done' how many of
+  -- them the pilot has built since taking it.
+  runs: number?, supplied: { { type: string, quantity: number } }?, limit: number?,
 }
 
 -- What a pilot has researched of a blueprint: levels of each kind.
@@ -1299,6 +1313,11 @@ export type State = {
   digs: { [number]: number },
   -- And how many courier contracts its sixth.
   couriers: { [number]: number },
+  -- And how many assassinations its Security agent has given off their
+  -- ladder (Tactical/Assault's "kill"). Nil until any.
+  hits: { [number]: number }?,
+  -- And how many production jobs its Production agent (Assets/Production). Nil until any.
+  makes: { [number]: number }?,
   -- And how many defence jobs its seventh.
   holds: { [number]: number },
   standings: { [string]: number },

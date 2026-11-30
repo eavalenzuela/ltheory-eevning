@@ -1,0 +1,76 @@
+# An assassination (Security's work, the owner's of 2026-11-29), in the
+# game app:
+#
+#   bin/launch game --no-present --fixed-step 60 --script test/scenario/assassination.txt
+#
+# The Security agent's first assassination: a named mark at a place made
+# for it, found mining, by an outpost or in a fight. Taken, flown to in a
+# destroyer, fought: the mark stays to fight, and the job counts only as
+# the pilot's shots struck them. Home, and paid.
+#
+# covers: Core/Tactical/Assault Core/Assets/Missions Core/Tactical/Combat Game/UI/Jobs
+
+wait 2
+lua assert(GameDebug.Docked(), 'a new game starts docked')
+lua _G.home = GameDebug.System()
+until GameDebug.Press('Missions')
+until GameDebug.Tab() == 'Missions'
+frames 3
+until GameDebug.Press('Accept:assassination')
+until GameDebug.Assassination() ~= ''
+lua _G.mark = select(4, GameDebug.Assassination())
+lua assert(_G.mark ~= '', 'the mark should have a name')
+lua print('assassination: ' .. GameDebug.Assassination() .. ', ' .. _G.mark .. ', ' .. select(5, GameDebug.Assassination()) .. ', ' .. select(6, GameDebug.Assassination()))
+
+# A destroyer to do it in, and out to the place.
+lua assert(GameDebug.Fly('destroyer.nozomi'), 'no destroyer')
+until GameDebug.Press('UNDOCK')
+until GameDebug.InSpace()
+frames 5
+# (two times in five the place is a jump off: there first, by the autopilot)
+lua _G.there = select(8, GameDebug.Assassination())
+lua if GameDebug.System() ~= _G.there then assert(GameDebug.Destination(_G.there) >= 1) assert(GameDebug.Autopilot(true)) end
+lua GameDebug.TimeScale(16)
+patience 600
+until GameDebug.System() == _G.there
+until not GameDebug.Autopilot()
+until GameDebug.Passage() == ''
+lua GameDebug.TimeScale(8)
+frames 5
+lua assert(GameDebug.Order('WarpTo', string.match((GameDebug.Assassination()), '^(%a+)')), 'warp to the place was refused')
+until GameDebug.InWarp()
+until GameDebug.Idle()
+
+# The mark is there, by name, and fights.
+patience 120
+until GameDebug.Pirates() > 0
+patience 1500
+until GameDebug.Engage() == 0 and (select(2, GameDebug.Assassination()) == 1 or select(7, GameDebug.Assassination()) == 'lost')
+lua assert(select(7, GameDebug.Assassination()) ~= 'lost', 'somebody else got the mark first')
+lua assert(select(3, GameDebug.Assassination()), 'the pilot struck the mark')
+lua assert(select(2, GameDebug.Assassination()) == 1, 'the mark should be down')
+
+# Home, to be paid (by the autopilot, from a neighbour's system).
+lua if GameDebug.System() ~= _G.home then assert(GameDebug.Destination(_G.home) >= 1) assert(GameDebug.Autopilot(true)) end
+lua GameDebug.TimeScale(16)
+patience 600
+until GameDebug.System() == _G.home
+until not GameDebug.Autopilot()
+until GameDebug.Passage() == ''
+lua GameDebug.TimeScale(8)
+frames 5
+lua assert(GameDebug.Order('Dock', 'home'), 'docking at home was refused')
+patience 300
+until GameDebug.Docked()
+lua GameDebug.TimeScale(1)
+until GameDebug.Press('Missions')
+until GameDebug.Tab() == 'Missions'
+frames 3
+lua _G.before = GameDebug.Wallet()
+lua _G.credits, _G.prize = GameDebug.Pays(1)
+until GameDebug.Press('Complete:1')
+until select(3, GameDebug.Missions()) == 1
+lua assert(GameDebug.Wallet() >= _G.before + _G.credits, 'the job did not pay')
+
+echo assassination scenario passed
+quit

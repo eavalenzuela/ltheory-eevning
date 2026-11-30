@@ -21,6 +21,7 @@
 
 local Assault = require("@lt/Core/Tactical/Assault")
 local Core = require("@lt/Core/Api")
+local Factions = require("@lt/Core/Data/Factions")
 local Format = require("@lt/Game/Format")
 local Im = require("@lt/Game/UI/Im")
 local Info = require("@lt/Game/UI/Info")
@@ -92,6 +93,23 @@ local function about(game: Core.Game, mission: State.Mission, jumps: number, war
   elseif mission.kind == "bounty" then
     local _, band = Core.Query.Security(game, mission.system)
     return `in {game.state.galaxy.systems[mission.system].name} ({band or "?"} space): {mission.done} of {mission.need} destroyed`
+  elseif mission.kind == "assault" and (mission.aim == "kill" or (mission.aim == "lost" and (mission.type :: string) == "kill")) then
+    -- (an assassination: what the mark is doing there, who they are, and in what)
+    local name = game.state.galaxy.systems[mission.system].name
+    local place = if mission.site ~= 0 then Core.Query.Body(game, mission.site) else nil
+    local doing = if mission.setup == "mining" then "mining" elseif mission.setup == "battle" then "in a fight"
+      else "by an outpost"
+    local who = if mission.target == "officer" and mission.enemy then (Factions.byId[mission.enemy] and Factions.byId[mission.enemy].name
+      or mission.enemy) .. " officer"
+      elseif mission.target == "rogue" then "deserter" elseif mission.target == "drowned" then "of the Drowned" else "pirate"
+    local company = #(mission.waves[1] or {}) - 1
+    if mission.aim == "lost" then
+      return `{if place then place.name .. ", " else ""}{name}: somebody else got them first`
+    elseif mission.done >= mission.need then
+      return `{if place then place.name .. ", " else ""}{name}: done`
+    end
+    return `{if place then place.name .. ", " else ""}{name}{if jumps > 0 then `, {jumps} {if jumps == 1 then "jump" else "jumps"} off` else ""}`
+      .. `: a {who}, {doing}, {company} with them`
   elseif mission.kind == "assault" and (mission.aim == "hold" or Assault.Tender(mission.aim) or mission.aim == "lost") then
     -- (where the rig is, or the tender; and, once the job is taken, how it is going and how the thing is)
     local name = game.state.galaxy.systems[mission.system].name
@@ -146,6 +164,15 @@ local function about(game: Core.Game, mission: State.Mission, jumps: number, war
     -- (and how much has been mined there: only the pocket's own ore counts)
     local mined = `, {mission.done}/{mission.need} mined`
     return if place then `{place.name}, in {name}{disputed}{mined}` else `a pocket in {name}{disputed}{mined}`
+  elseif mission.kind == "production" then
+    -- (a copy handed over, with runs to spare, and what comes with it; once taken, how many are built)
+    local spare = (mission.runs or 0) - mission.need
+    local with = if mission.supplied and #mission.supplied > 0 then ", the composites given" else ""
+    if mission.id == 0 then
+      return `a copy of {mission.runs or 0} runs{with}: build {mission.need}, keep {spare}`
+    end
+    return `{mission.done}/{mission.need} built` .. (if mission.done >= mission.need then ": bring them in" else "")
+      .. `, {spare} {if spare == 1 then "run" else "runs"} to keep`
   elseif mission.kind == "courier" then
     -- (where to, and how far that is)
     local to = Core.Query.Body(game, mission.to)
@@ -298,24 +325,36 @@ Windows.Kind(Jobs.ID, function(_: Windows.Window, x: number, y: number, w: numbe
       Im.Flat(x + 1, line + OFFER_H - 8, LEFT_W - 1, 1, Theme.EDGE, 0.6)
       line += OFFER_H
     end
+    -- (the rows: the day's, then a row for each agent with levels)
+    type Row = { offer: Core.MissionStatus, id: string, kind: string?, level: number, levels: number }
+    local rows: { Row } = {}
     local daily = 0
     for _, offer in status.offers do
-      if offer.mission.level == 0 then
+      -- (the day's: from the first three agents, whatever their level, an assassination of the day among them)
+      if offer.mission.level == 0 or offer.mission.slot <= Missions.OFFERS then
         daily += 1
-        offered(offer, `Accept:{daily}`, nil, 0, 0)
+        table.insert(rows, { offer = offer, id = `Accept:{daily}`, level = 0, levels = 0 })
       end
     end
-    for _, kind in { "assault", "mining", "courier", "defence" } do
+    for _, kind in { "assassination", "assault", "mining", "courier", "defence", "production" } do
       local levels: { Core.MissionStatus } = {}
       for _, offer in status.offers do
-        if offer.line == kind then
+        if offer.line == kind and offer.mission.slot > Missions.OFFERS then
           table.insert(levels, offer)
         end
       end
       if #levels > 0 then
         local level = math.clamp(if (ladder[kind] or 0) == 0 then #levels else ladder[kind], 1, #levels)
-        offered(levels[level], `Accept:{kind}`, kind, level, #levels)
+        table.insert(rows, { offer = levels[level], id = `Accept:{kind}`, kind = kind, level = level, levels = #levels })
       end
+    end
+    -- (as many as fit above the standings; the rest by the wheel or the bar: the owner's agents came to more than the
+    -- window held, 2026-11-29)
+    local visible = math.max(1, (y + h - standingsH - line) // OFFER_H)
+    local first = Im.Scroll("jobs offers", x + 1, line, LEFT_W - 1, visible * OFFER_H, #rows, visible)
+    for index = first + 1, math.min(#rows, first + visible) do
+      local row = rows[index]
+      offered(row.offer, row.id, row.kind, row.level, row.levels)
     end
   end
 
@@ -386,7 +425,7 @@ Windows.Kind(Jobs.ID, function(_: Windows.Window, x: number, y: number, w: numbe
   end
   Im.Plain(was)
 end)
-Windows.Make(Jobs.ID, Jobs.ID, "Jobs", 534, 130, 980, 640, 900, 560, nil)
+Windows.Make(Jobs.ID, Jobs.ID, "Jobs", 534, 110, 980, 760, 900, 560, nil)
 Windows.Icon(Jobs.ID, "jobs")
 
 return Jobs

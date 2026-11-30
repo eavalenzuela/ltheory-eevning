@@ -1570,6 +1570,11 @@ local function applyHit(state: State.State, hit: Hit, killers: { [number]: numbe
   -- (and who struck whose, for a citadel's guns: Tactical/CitadelGuns. A drone's is its owner's doing.)
   local by = if state.drones[hit.by] then state.drones[hit.by].owner else hit.by
   local victim, attacker = ownerOf(state, ball.id), ownerOf(state, by)
+  -- (the target of an assassination struck by the pilot, or their drones: the job counts it, Tactical/Assault)
+  local hunted = state.pilots[ball.id] and state.pilots[ball.id].hunted
+  if hunted and attacker == "player" and state.missions[hunted] then
+    state.missions[hunted].struck = true
+  end
   if victim and attacker and victim ~= attacker then
     local aggressors = state.aggressors or {}
     state.aggressors = aggressors

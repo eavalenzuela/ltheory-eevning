@@ -101,6 +101,7 @@ local Injectors = require("@lt/Core/Data/Injectors")
 local Items = require("@lt/Core/Assets/Items")
 local Modules = require("@lt/Core/Data/Modules")
 local Names = require("@lt/Core/Describe/Names")
+local Production = require("@lt/Core/Assets/Production")
 local Rng = require("@lt/Core/Kernel/Rng")
 local Space = require("@lt/Core/Tactical/Space")
 local Standings = require("@lt/Core/Assets/Standings")
@@ -208,6 +209,8 @@ Missions.TOWER_PAY = { keep = 1000000, fortress = 10000000 } :: { [string]: numb
 function Missions.Line(mission: State.Mission): string
   if mission.level <= 0 then
     return ""
+  elseif mission.kind == "assault" and (mission.aim == "kill" or (mission.aim == "lost" and mission.type == "kill")) then
+    return "assassination"
   elseif mission.kind == "assault" and (mission.aim == "hold" or Assault.Tender(mission.aim) or mission.aim == "lost") then
     return "defence"
   end
@@ -252,6 +255,8 @@ function Missions.Title(mission: State.Mission): string
     return `Escort to the front, level {mission.level}: a tender past {(Assault.Count(mission.waves))}`
   elseif Missions.Escort(mission) then
     return `Escort, level {mission.level}: a tender past {(Assault.Count(mission.waves))}`
+  elseif Missions.Line(mission) == "assassination" then
+    return `Assassination, level {mission.level}: {mission.name or "a mark"}`
   elseif Missions.Line(mission) == "defence" then
     return `Defence, level {mission.level}: a rig against {mission.need}`
   elseif mission.kind == "assault" then
@@ -262,6 +267,8 @@ function Missions.Title(mission: State.Mission): string
       else `a camp of {ships}`)
   elseif mission.kind == "mining" then
     return `Mining, level {mission.level}: {mission.need} {Types.Info(mission.type).name}`
+  elseif mission.kind == "production" then
+    return `Production, level {mission.level}: {mission.need} {Types.Info(mission.type).name}`
   elseif mission.kind == "courier" and mission.level > 0 then
     -- (a run through lawless space says so)
     return `Courier, level {mission.level}: {mission.need} m3` .. (if mission.aim == "wild" then ", lawless" else "")
@@ -448,7 +455,13 @@ end
 -- from what is going on near), the second Distribution (courier runs),
 -- the third Commerce (supplies); then the four whose work has levels:
 -- Assault, Mining, Freight (courier contracts) and Defence.
-Missions.DIVISIONS = { "Security", "Distribution", "Commerce", "Assault", "Mining", "Freight", "Defence" }
+Missions.DIVISIONS = { "Security", "Distribution", "Commerce", "Assault", "Mining", "Freight", "Defence", "Security", "Production" }
+-- (the eighth is the Security agent's own ladder of assassinations, Tactical/Assault's "kill": the same person as the first)
+Missions.HITS = 8
+-- (the ninth is the Production agent's ladder: a copy of a blueprint to build so many from, Assets/Production)
+Missions.MAKES = 9
+-- How often the Security agent's job of the day is an assassination in place of a bounty.
+Missions.HIT_DAILY = 0.2
 function Missions.Division(slot: number): string
   return Missions.DIVISIONS[slot] or ""
 end
@@ -456,7 +469,8 @@ end
 -- Who at a station gives its nth job of the day: the same person every
 -- day, for as long as the galaxy lasts.
 function Missions.Agent(state: State.State, station: number, slot: number): string
-  return Names.Person(Rng.For(state.galaxySeed, station, slot, 71))
+  -- (the Security agent's ladder is the Security agent's: the first)
+  return Names.Person(Rng.For(state.galaxySeed, station, if slot == Missions.HITS then 1 else slot, 71))
 end
 
 -- An agent's own regard for the pilot: what a finished job of the day's
@@ -596,6 +610,21 @@ function Missions.Offers(state: State.State, station: number): { State.Mission }
   local function paying(slot: number): number
     return Missions.PAY * factions * (1 + Missions.REGARD.pay * math.max(0, Missions.Regard(state, station, slot)))
   end
+  -- An assassination, made of a mission of the Security agent's: its
+  -- target, what they are doing and where, and what it pays (Tactical/
+  -- Assault's "kill"). 'enemy': a people at war with the agent's near,
+  -- whose officer it may be.
+  local function hit(mission: State.Mission, level: number, rng: Rng.Rng, enemy: string?)
+    local target, setup, waves = Assault.Mark(rng, level, node.nearest, enemy)
+    mission.kind, mission.aim, mission.level, mission.type = "assault", "kill", level, ""
+    mission.waves, mission.ends, mission.need, mission.done, mission.wave = waves, { 1 }, 1, 0, 0
+    mission.target, mission.setup = target, setup
+    mission.enemy = if target == "officer" then enemy else nil
+    mission.name, mission.captain = Assault.KillTarget(state, mission.system, rng, level, target, waves)
+    local pay, credit = Assault.KillPay(level)
+    mission.reward = math.floor(pay * paying(mission.slot))
+    mission.standing = credit
+  end
   local offers: { State.Mission } = {}
   for slot = 1, Missions.OFFERS do
     local bonus = paying(slot)
@@ -626,8 +655,13 @@ function Missions.Offers(state: State.State, station: number): { State.Mission }
         -- (Distribution with nowhere to carry to: a supply run instead)
         roll = 2
       end
+      -- (and now and then the Security agent's job of the day is an assassination, of a level the faction's standing opens)
+      local daily = Rng.For(state.historySeed, station, day, slot, rerolled, 2507)
+      local dailyTop = math.min(Assault.KILL_LEVELS, Assault.Top(Missions.Standing(state, node.nearest)))
       if made then
         -- (work from something going on near: eventful has made it)
+      elseif slot == 1 and dailyTop > 0 and Rng.Chance(daily, Missions.HIT_DAILY) and Assault.Room(state, system) then
+        hit(mission, 1 + Rng.Int(daily, dailyTop), daily, nil)
       elseif roll == 0 then
         -- Where order is thinner next door, the bounty may be for there.
         local wilder = next ~= nil and Galaxy.Order(state.galaxy.systems[next]) < Galaxy.Order(node) and Rng.Chance(rng, 0.5)
@@ -736,7 +770,7 @@ function Missions.Offers(state: State.State, station: number): { State.Mission }
   -- The fourth agent's, and the fifth's: an assault and a mining
   -- contract at each level the pilot's standing opens, unless one of
   -- this station's of the kind is in hand already.
-  local assaulting, digging, running, holding = false, false, false, false
+  local assaulting, digging, running, holding, making = false, false, false, false, false
   for _, id in state.missionIds do
     local held = state.missions[id]
     local line = Missions.Line(held)
@@ -744,6 +778,7 @@ function Missions.Offers(state: State.State, station: number): { State.Mission }
     digging = digging or (line == "mining" and held.station == station)
     running = running or (line == "courier" and held.station == station)
     holding = holding or (line == "defence" and held.station == station)
+    making = making or (line == "production" and held.station == station)
   end
   -- (as many levels as the faction's standing opens, or as the agent's
   -- own regard does, whichever is more; none from an agent whose
@@ -892,6 +927,59 @@ function Missions.Offers(state: State.State, station: number): { State.Mission }
       })
     end
   end
+  -- The Security agent's ladder of assassinations (the owner, 2026-11-29:
+  -- "Both", a ladder and now and then one of the day's): as many levels
+  -- as the faction's standing, or the agent's regard, opens, one in hand
+  -- from a station at a time; an officer's only where there is a war near.
+  local hunting = false
+  for _, id in state.missionIds do
+    local hunt = state.missions[id]
+    hunting = hunting or (Missions.Line(hunt) == "assassination" and hunt.station == station)
+  end
+  local enemy: string? = if front then (if front.by == node.nearest then front.against else front.by) else nil
+  local hits = (state.hits or {})[station] or 0
+  for level = 1, if hunting then 0 else math.min(Assault.KILL_LEVELS, topOf(Missions.HITS)) do
+    local rng = Rng.For(state.historySeed, station, hits, level, 2509)
+    local next = node.neighbors[Rng.Int(rng, math.max(1, #node.neighbors)) + 1]
+    local where = if next ~= nil and Rng.Chance(rng, 0.4) and Assault.Room(state, next) then next else system
+    if Assault.Room(state, where) then
+      local mission: State.Mission = {
+        id = 0, key = `{station}:k{hits}:{level}`, kind = "assault", station = station, faction = node.nearest, system = where, need = 1,
+        done = 0, type = "", to = station, reward = 0, standing = 0, taken = 0,
+        agent = Missions.Agent(state, station, Missions.HITS), loyalty = 0, slot = Missions.HITS,
+        level = level, waves = {}, wave = 0, site = 0, rooms = {}, ends = {}, aim = "kill", mark = 0,
+      }
+      hit(mission, level, rng, enemy)
+      mission.loyalty = points(mission.reward)
+      table.insert(offers, mission)
+    end
+  end
+  -- The Production agent's ladder (the owner's, 2026-11-29): at each level
+  -- the standing opens, a copy of a blueprint with runs to spare, to build
+  -- so many from and bring here; the runs left are the pilot's. The fifth
+  -- level, a tech 2 hull, to a pilot the faction or the agent thinks very
+  -- well of (as an assault's). One from a station in hand at a time.
+  local made = (state.makes or {})[station] or 0
+  local makeTop = if making then 0 else topOf(Missions.MAKES)
+  if makeTop >= #Assault.STANDING and (Missions.Standing(state, node.nearest) >= Assault.L5_STANDING
+    or Missions.Regard(state, station, Missions.MAKES) >= Assault.L5_REGARD) then
+    makeTop = Production.LEVELS
+  end
+  for level = 1, math.min(makeTop, Production.LEVELS) do
+    local rng = Rng.For(state.historySeed, station, made, level, 2521)
+    local order = Production.Order(rng, level, node.nearest)
+    if order then
+      local pay, credit = Production.Pay(order.product, order.need, level)
+      local reward = math.floor(pay * paying(Missions.MAKES) / Missions.PAY)
+      table.insert(offers, {
+        id = 0, key = `{station}:m{made}:{level}`, kind = "production", station = station, faction = node.nearest, system = system,
+        need = order.need, done = 0, type = order.product, to = station, reward = reward, standing = credit, taken = 0,
+        agent = Missions.Agent(state, station, Missions.MAKES), loyalty = points(reward),
+        slot = Missions.MAKES, level = level, waves = {}, wave = 0, site = 0, rooms = {}, ends = {}, aim = "", mark = 0,
+        runs = order.runs, supplied = order.supplied, limit = Production.Limit(order.product, order.need),
+      })
+    end
+  end
   -- Now and then a job pays with one of the people's own makes of
   -- module in place of credits (the owner's, 2026-11-15): one job in
   -- five, where the people have a make worth about what the job pays,
@@ -961,6 +1049,21 @@ function Missions.Ready(state: State.State, ship: State.Ship, mission: State.Mis
     if mission.done < mission.need then
       return false, "the camp's chief is still to destroy"
     end
+  elseif mission.kind == "production" then
+    -- (only what the pilot has built since taking it counts: Assets/Production)
+    if mission.done < mission.need then
+      return false, `{mission.need - mission.done} more to build`
+    end
+    local have = Missions.ToHand(state, ship, mission.type)
+    if have < mission.need then
+      return false, `{mission.need - math.max(0, have)} more to bring`
+    end
+  elseif mission.kind == "assault" and mission.aim == "kill" then
+    if mission.done < mission.need then
+      return false, `{mission.name or "the mark"} is still to destroy`
+    end
+  elseif mission.kind == "assault" and mission.aim == "lost" and mission.type == "kill" then
+    return false, "somebody else got them first"
   elseif mission.kind == "assault" and mission.aim == "lost" then
     return false, if Missions.Escort(mission) then "the tender is destroyed" else "the rig is destroyed"
   elseif mission.kind == "assault" and Assault.Tender(mission.aim) then
@@ -1025,7 +1128,7 @@ function Missions.Validate(state: State.State, command: State.Command): (boolean
   elseif kind == "RerollMission" then
     -- (an agent of this station, by their place: the day's three and the four with levels)
     local slot = command.quantity or 0
-    if slot < 1 or slot > Missions.OFFERS + 4 or slot % 1 ~= 0 then
+    if slot < 1 or slot > Missions.MAKES or slot % 1 ~= 0 then
       return false, "no such agent"
     elseif Missions.Rerolled(state, ship.docked, slot) then
       return false, "they have given you something else today already"
@@ -1091,7 +1194,15 @@ function Missions.Apply(state: State.State, command: State.Command, events: { Ev
     -- and those with levels as if the last had been taken.
     local station, slot = ship.docked, command.quantity :: number
     state.rerolls[`{station}:{slot}`] = state.tick // DAY
-    if slot == Missions.OFFERS + 1 then
+    if slot == Missions.HITS then
+      local hits = state.hits or {}
+      state.hits = hits
+      hits[station] = (hits[station] or 0) + 1
+    elseif slot == Missions.MAKES then
+      local makes = state.makes or {}
+      state.makes = makes
+      makes[station] = (makes[station] or 0) + 1
+    elseif slot == Missions.OFFERS + 1 then
       state.assaults[station] = (state.assaults[station] or 0) + 1
     elseif slot == Missions.OFFERS + 2 then
       state.digs[station] = (state.digs[station] or 0) + 1
@@ -1134,6 +1245,14 @@ function Missions.Apply(state: State.State, command: State.Command, events: { Ev
           -- (the seventh agent's next is another; and where the rig is, is on the charts)
           state.holds[offer.station] = (state.holds[offer.station] or 0) + 1
           Assault.Open(state, offer, events)
+        elseif offer.kind == "assault" and offer.aim == "kill" then
+          -- (an assassination off the Security agent's ladder: their next is another; and the place is on the charts)
+          if offer.slot == Missions.HITS then
+            local hits = state.hits or {}
+            state.hits = hits
+            hits[offer.station] = (hits[offer.station] or 0) + 1
+          end
+          Assault.Open(state, offer, events)
         elseif offer.kind == "assault" then
           -- (the agent's next is another job; and the camp is on the charts)
           state.assaults[offer.station] = (state.assaults[offer.station] or 0) + 1
@@ -1141,6 +1260,12 @@ function Missions.Apply(state: State.State, command: State.Command, events: { Ev
         elseif offer.kind == "mining" then
           state.digs[offer.station] = (state.digs[offer.station] or 0) + 1
           Assault.Open(state, offer, events)
+        elseif offer.kind == "production" then
+          -- (the agent's next is another; and the copy, and what tech 2 calls for, into the hangar)
+          local makes = state.makes or {}
+          state.makes = makes
+          makes[offer.station] = (makes[offer.station] or 0) + 1
+          Production.Hand(state, offer, ship.docked)
         end
         table.insert(events, { kind = "MissionAccepted", mission = offer.id, title = Missions.Title(offer) })
       end
@@ -1165,6 +1290,10 @@ function Missions.Apply(state: State.State, command: State.Command, events: { Ev
       Items.Add(state, mission.prize, 1, ship.docked, "hangar")
     end
     standing(state, mission.faction, mission.standing)
+    -- (an officer assassinated: their people think the worse of the pilot, as for war work)
+    if mission.aim == "kill" and mission.enemy and mission.enemy ~= "" then
+      standing(state, mission.enemy, -2 * mission.standing)
+    end
     -- (war work is serving a side: the other side of the war it was for
     -- thinks the worse of the pilot, and counts them its enemy while the
     -- war lasts: Tactical/Sides)
@@ -1192,6 +1321,9 @@ function Missions.Apply(state: State.State, command: State.Command, events: { Ev
     -- does what was fetched from a camp)
     if mission.kind == "courier" or (mission.kind == "assault" and mission.aim == "fetch") then
       Missions.Hand(state, ship, mission.type, math.min(mission.need, Missions.ToHand(state, ship, mission.type)))
+    elseif mission.kind == "production" then
+      -- (the copy's unused runs go back, and what came with it)
+      Production.Return(state, mission)
     end
     Assault.Close(state, mission, events)
     standing(state, mission.faction, -2 * mission.standing)
@@ -1210,8 +1342,11 @@ function Missions.Step(state: State.State, events: { Event })
     if mission.kind == "assault" and mission.aim == "lost" then
       local title = Missions.Title(mission)
       Assault.Close(state, mission, events)
-      standing(state, mission.faction, -2 * mission.standing)
-      regarded(state, mission, -Missions.REGARD.lost)
+      -- (an assassination whose mark somebody else got first is no fault of the pilot's: nothing is held against them)
+      if mission.type ~= "kill" then
+        standing(state, mission.faction, -2 * mission.standing)
+        regarded(state, mission, -Missions.REGARD.lost)
+      end
       close(state, mission)
       table.insert(events, { kind = "MissionFailed", mission = mission.id, title = title })
     end
@@ -1221,7 +1356,10 @@ function Missions.Step(state: State.State, events: { Event })
   end
   for _, id in table.clone(state.missionIds) do
     local mission = state.missions[id]
-    if state.tick - mission.taken > Missions.LIMIT then
+    if state.tick - mission.taken > (mission.limit or Missions.LIMIT) then
+      if mission.kind == "production" then
+        Production.Return(state, mission)
+      end
       Assault.Close(state, mission, events)
       standing(state, mission.faction, -2 * mission.standing)
       regarded(state, mission, -Missions.REGARD.lost)
@@ -1233,7 +1371,7 @@ end
 
 -- The seconds a job in hand has left before it lapses.
 function Missions.Left(state: State.State, mission: State.Mission): number
-  return math.max(0, Missions.LIMIT - (state.tick - mission.taken)) * Constants.TICK
+  return math.max(0, (mission.limit or Missions.LIMIT) - (state.tick - mission.taken)) * Constants.TICK
 end
 
 -- What a faction's store lets a pilot have, for so many loyalty points
