@@ -193,6 +193,15 @@ struct Launcher : public Program {
       return;
     }
 
+    /* The window's close button: the app is told (its Close, if it has
+       one: the game saves, as its Quit does) and the program ends. */
+    if (window->CloseRequested()) {
+      if (luauApp)
+        CallLuau("Close");
+      deleted = true;
+      return;
+    }
+
     if (console)
       PollConsole();
 

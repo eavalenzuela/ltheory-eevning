@@ -13,6 +13,10 @@ struct WindowT : public RefCounted {
   }
 
   virtual void Close() = 0;
+  /* Whether the person asked the window to close (its title bar's close
+     button): the program decides what that does (the owner, 2026-12-01:
+     the X did nothing). */
+  virtual bool CloseRequested() const = 0;
   virtual void Display() = 0;
 
   virtual void* GetImplData() = 0;

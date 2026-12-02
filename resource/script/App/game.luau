@@ -4204,4 +4204,12 @@ function App:Update()
   ui:Draw()
 end
 
+-- The window's close button (the owner, 2026-12-01: it did nothing): a
+-- game in play is saved first, as the menu's Quit saves it.
+function App:Close()
+  if session ~= nil and not Host.scripted and not Menu.Opening() then
+    Session.Save(session, Session.Own(session), true)
+  end
+end
+
 return App

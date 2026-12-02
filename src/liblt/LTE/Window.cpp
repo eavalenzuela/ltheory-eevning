@@ -44,6 +44,7 @@ namespace {
     bool captureMouse;
     bool hasFocus;
     bool present;
+    bool closeRequested;
 
     WindowImpl(
         String const& title,
@@ -55,7 +56,8 @@ namespace {
       bpp(32),
       captureMouse(false),
       hasFocus(true),
-      present(true)
+      present(true),
+      closeRequested(false)
     {
       viewport = Viewport_Create(0, size, 1, true);
       impl.create(
@@ -76,6 +78,10 @@ namespace {
 
     void Close() {
       impl.close();
+    }
+
+    bool CloseRequested() const {
+      return closeRequested;
     }
 
     void Display() {
@@ -199,6 +205,9 @@ namespace {
           /* TODO : Improve precision on Windows. */
           Mouse_SetScrollDelta((float)e.mouseWheel.delta);
         }
+
+        else if (e.type == sf::Event::Closed)
+          closeRequested = true;
 
         else if (e.type == sf::Event::GainedFocus)
           hasFocus = true;
